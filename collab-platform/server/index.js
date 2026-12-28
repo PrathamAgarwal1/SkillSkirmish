@@ -1,5 +1,6 @@
 // index.js — starts the server: database, sandbox, media worker, then the HTTP port.
 require('dotenv').config();
+require('./config/env').requireValidEnv();
 const http = require('http');
 const mongoose = require('mongoose');
 
@@ -7,10 +8,6 @@ const { createApp } = require('./app');
 const { createRealtime } = require('./realtime');
 const mediasoupManager = require('./mediasoup/mediasoupManager');
 const { runSkillDecay } = require('./workers/skillDecay');
-
-if (!process.env.JWT_SECRET) {
-    console.error('CRITICAL: JWT_SECRET is not set. Authentication will not work.');
-}
 
 const app = createApp();
 const server = http.createServer(app);
@@ -23,9 +20,7 @@ app.set('userSocketMap', userSocketMap);
 require('./sandbox/hostRouter').install(server);
 
 const mongoURI = process.env.MONGO_URI;
-if (!mongoURI) {
-    console.error('CRITICAL WARNING: MONGO_URI environment variable is not set. MongoDB will not connect.');
-} else {
+if (mongoURI) {
     mongoose.connect(mongoURI)
         .then(() => {
             console.log('MongoDB Connected...');
