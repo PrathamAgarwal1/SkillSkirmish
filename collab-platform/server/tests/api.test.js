@@ -1,6 +1,7 @@
 // The API as a client sees it: real HTTP and Socket.IO requests against a real (temporary) database.
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('http');
 const { startServer, nextEvent } = require('./helpers/server');
 
 let s;
@@ -63,6 +64,18 @@ describe('limits', () => {
     });
 });
 
+describe('errors', () => {
+    test('a database failure in an async route gets an answer instead of hanging', async (t) => {
+        const User = require('../models/User');
+        const me = await s.user();
+        t.mock.method(User, 'find', () => { throw new Error('database is down'); });
+        t.mock.method(console, 'error', () => {});
+        const res = await s.api.get('/api/friends/search?q=someone').set('x-auth-token', me.token).timeout(2000);
+        assert.equal(res.status, 500);
+        assert.deepEqual(res.body, { msg: 'Server Error' }); // no details for the visitor
+    });
+});
+
 describe('response headers', () => {
     test('API answers can not be framed, sniffed or run as a page', async () => {
         const { headers } = await s.api.get('/api/health');
@@ -105,11 +118,20 @@ describe('request size', () => {
         assert.equal(res.status, 200);
     });
 
+    // Only announces a body, so an answer shows that the server decided before reading it
+    const announce = (method, path) => new Promise((resolve, reject) => {
+        const req = http.request(`${s.url}${path}`, {
+            method, headers: { 'Content-Type': 'application/json', 'Content-Length': 2 * 1024 * 1024 }
+        }, (res) => { resolve(res.statusCode); req.destroy(); });
+        req.on('error', reject);
+        req.flushHeaders();
+    });
+
     test('big bodies are refused everywhere else, and from anyone not signed in', async () => {
         const owner = await s.user();
         assert.equal((await s.api.put('/api/profile').set('x-auth-token', owner.token).send({ bio: mb(2) })).status, 413);
         assert.equal((await s.api.post('/api/auth/login').send({ email: mb(2) })).status, 413);
-        assert.equal((await s.api.post('/api/files').send({ content: mb(2) })).status, 401);
+        assert.equal(await announce('POST', '/api/files'), 401);
     });
 });
 

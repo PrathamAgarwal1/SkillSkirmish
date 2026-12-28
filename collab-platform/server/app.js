@@ -4,6 +4,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
+require('./middleware/asyncErrors').install();
 const limits = require('./middleware/limits');
 const { installBodyParsers } = require('./middleware/body');
 
@@ -93,6 +94,7 @@ const createApp = () => {
     app.use((err, req, res, next) => {
         const status = err.status || err.statusCode || (err.type === 'entity.parse.failed' ? 400 : 500);
         if (status >= 500) console.error('[express] Unhandled error:', err);
+        if (res.headersSent) return res.destroy(); // too late to answer properly
         res.status(status).json({ msg: status >= 500 ? 'Server Error' : err.message });
     });
 
