@@ -108,6 +108,24 @@ describe('project files', () => {
     });
 });
 
+describe('answers stay small', () => {
+    test('the file list has no contents, and is compressed', async () => {
+        const owner = await s.user();
+        const { projectId } = await s.project(owner);
+        const content = 'console.log("hello");\n'.repeat(500);
+        await s.api.post('/api/execute/upload-files-json').set('x-auth-token', owner.token)
+            .send({ projectId, files: Array.from({ length: 30 }, (_, i) => ({ filePath: `src/file${i}.js`, content })) });
+
+        const list = await s.api.get(`/api/files/project/${projectId}`).set('x-auth-token', owner.token);
+        assert.equal(list.body.length, 31); // with the folder
+        assert.ok(list.body.every(f => f.path && f._id && f.content === undefined));
+        assert.equal(list.headers['content-encoding'], 'gzip');
+
+        const one = await s.api.get(`/api/files/${list.body.find(f => !f.isFolder)._id}`).set('x-auth-token', owner.token);
+        assert.equal(one.body.content, content);
+    });
+});
+
 describe('project secrets', () => {
     test('are listed by name only, and never sent along with the project', async () => {
         const owner = await s.user();

@@ -70,10 +70,11 @@ const loadFileWithAccess = async (req, res, next) => {
 };
 // --------------------------------------
 
-// Get all files for a project
+// All files of a project, for the explorer. Without their contents: those are fetched one by one when
+// opened, or together by the in-browser runtime (/api/execute/snapshot).
 router.get('/project/:projectId', auth, requireProjectAccess(req => req.params.projectId), async (req, res) => {
     try {
-        const files = await File.find({ project: req.params.projectId }).sort({ path: 1 });
+        const files = await File.find({ project: req.params.projectId }).select('-content -__v').sort({ path: 1 }).lean();
         res.json(files);
     } catch (err) {
         console.error('Error fetching files:', err);

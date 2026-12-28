@@ -1,6 +1,7 @@
 // app.js — the Express app: middleware and REST routes. Kept apart from index.js (start-up) so
 // tests can load the API without opening a port or connecting to anything.
 const express = require('express');
+const compression = require('compression');
 const cors = require('cors');
 const helmet = require('helmet');
 require('./middleware/asyncErrors').install();
@@ -27,6 +28,9 @@ const createApp = () => {
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
         credentials: true
     };
+
+    // Text shrinks to about a fifth. Answers under 1 KB would hardly gain anything.
+    app.use(compression({ threshold: 1024 }));
 
     // Static sites deployed from the browser (/apps/<slug>/) and pages used by the in-browser runtime.
     // Mounted before CORS: they are public pages, not API calls (module scripts send an Origin header).
