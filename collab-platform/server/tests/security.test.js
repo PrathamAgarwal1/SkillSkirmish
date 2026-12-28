@@ -22,6 +22,12 @@ describe('start-up settings', () => {
         assert.deepEqual(checkEnv({ ...good, NODE_ENV: 'development', SANDBOX_DRIVER: 'local' }).errors, []);
     });
 
+    test('several servers need Redis, and a role that exists', () => {
+        assert.match(checkEnv({ ...good, SERVER_ROLE: 'api' }).errors[0], /REDIS_URL/);
+        assert.match(checkEnv({ ...good, SERVER_ROLE: 'worker' }).errors[0], /one of all, api, live/);
+        assert.deepEqual(checkEnv({ ...good, SERVER_ROLE: 'live', REDIS_URL: 'redis://localhost' }).errors, []);
+    });
+
     test('a missing database stops production and only warns in development', () => {
         assert.equal(checkEnv({ ...good, MONGO_URI: '' }).errors.length, 1);
         const dev = checkEnv({ JWT_SECRET: good.JWT_SECRET });

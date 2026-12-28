@@ -1,5 +1,7 @@
 // config/env.js — checks the settings at start-up, so a missing one stops the deploy with a clear
 // message instead of failing later, when the first user signs in.
+const { ROLES } = require('../utils/cluster');
+
 const LOCAL_URL = /\/\/(localhost|127\.0\.0\.1)[:/]/;
 
 /** Returns { errors, warnings } for an environment. Errors mean the server must not start. */
@@ -23,6 +25,9 @@ const checkEnv = (env = process.env) => {
         if (!env.SECRETS_KEY) warnings.push('SECRETS_KEY is not set, so projects\' environment variables are encrypted with JWT_SECRET. Changing JWT_SECRET would make them unreadable.');
         if (env.ADMIN_KEY && env.ADMIN_KEY.length < 16) warnings.push('ADMIN_KEY is shorter than 16 characters.');
     }
+    const role = env.SERVER_ROLE || 'all';
+    if (!ROLES.includes(role)) errors.push(`SERVER_ROLE must be one of ${ROLES.join(', ')}, not "${role}".`);
+    else if (role !== 'all' && !env.REDIS_URL) errors.push(`SERVER_ROLE=${role} needs REDIS_URL: the servers talk to each other through Redis.`);
     if (env.PORT && !/^\d+$/.test(env.PORT)) errors.push(`PORT must be a number, not "${env.PORT}".`);
     return { errors, warnings };
 };

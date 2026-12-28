@@ -5,6 +5,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 require('./middleware/asyncErrors').install();
 const limits = require('./middleware/limits');
+const { liveOnly } = require('./utils/cluster');
 const { installBodyParsers } = require('./middleware/body');
 
 const createApp = () => {
@@ -61,11 +62,11 @@ const createApp = () => {
     app.use('/api/admin', require('./routes/admin'));
     app.use('/api/notifications', require('./routes/notifications'));
     app.use('/api/files', require('./routes/files'));
-    app.use('/api/execute', require('./routes/execute'));
+    app.use('/api/execute', liveOnly, require('./routes/execute'));
 
-    app.use('/api/deployments', require('./routes/deployments'));
+    app.use('/api/deployments', liveOnly, require('./routes/deployments'));
     app.use('/api/gallery', require('./routes/gallery'));
-    app.use('/api/battles', require('./routes/battles'));
+    app.use('/api/battles', liveOnly, require('./routes/battles'));
     app.use('/api/friends', require('./routes/friends'));
     app.use('/api/apps', require('./routes/apps'));
     // git clone/pull/push from the browser IDE (browser mode) — see routes/gitProxy.js

@@ -11,8 +11,7 @@ const fs = require('fs');
 // Import the template manager to create File documents correctly
 const { createProjectFiles } = require('../utils/templateManager');
 const { isValidId, isRoomMember, getProjectDir } = require('../utils/access');
-const { stopAllForProject } = require('../utils/projectRunner');
-const { destroyDeployment } = require('../services/deployService');
+const { ask } = require('../utils/cluster');
 const { emitToUser } = require('../realtime/users');
 const { encrypt, decrypt, validateKey } = require('../utils/secrets');
 
@@ -178,13 +177,13 @@ router.delete('/:id', [auth, checkRoomAccess], async (req, res) => {
         }
 
         // Remove everything the project owns: running processes, files in the DB and on disk
-        await stopAllForProject(project._id);
-        await destroyDeployment(project._id);
+        const io = req.app.get('socketio');
+        await ask(io, 'project:stop', project._id);
+        await ask(io, 'deployment:destroy', project._id);
         await File.deleteMany({ project: project._id });
         await project.deleteOne();
         fs.rm(getProjectDir(project._id), { recursive: true, force: true }, () => {});
 
-        const io = req.app.get('socketio');
         io.to(room._id.toString()).emit('room-update');
 
         res.json({ msg: 'Project removed' });

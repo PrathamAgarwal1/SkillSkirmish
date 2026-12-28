@@ -10,15 +10,13 @@ const mediasoupManager = require('./mediasoup/mediasoupManager');
 const { runSkillDecay } = require('./workers/skillDecay');
 const { connect } = require('./utils/database');
 const { runEvery } = require('./utils/lease');
+const { connectRedis, closeRedis } = require('./utils/redis');
+const { role, isLive } = require('./utils/cluster');
 
 const app = createApp();
 const server = http.createServer(app);
-const { io } = createRealtime(server);
-app.set('socketio', io);
-
-// Previews (<token>.preview.<domain>) and deployed apps (<slug>.apps.<domain>) are routed before
-// the API and Socket.IO see the request — see sandbox/hostRouter.js
-require('./sandbox/hostRouter').install(server);
+let io;
+let redis;
 
 if (process.env.MONGO_URI) {
     connect(process.env.MONGO_URI).then(() => {
@@ -37,16 +35,27 @@ process.on('unhandledRejection', (reason) => {
     console.error('[process] Unhandled promise rejection:', reason);
 });
 
+const closeConnections = async () => {
+    const closed = new Promise(resolve => server.close(resolve));
+    if (io) await io.close();
+    server.closeIdleConnections();
+    await closed;
+};
+
 require('./utils/lifecycle').stopOnSignal([
     ['Saving open files', () => require('./services/collabManager').persistAll()],
     // Also closes the HTTP server. Browsers reconnect on their own, to the next version.
-    ['Closing connections', () => new Promise(resolve => { io.close(() => resolve()); server.closeIdleConnections(); })],
+    ['Closing connections', closeConnections],
+    ['Closing Redis', () => redis && closeRedis(redis)],
     ['Closing the database', () => mongoose.disconnect()]
 ]);
 
-// Initialize mediasoup worker, then start HTTP server
-const PORT = process.env.PORT || 5000;
-(async () => {
+/** What only the live server needs: previews, sandboxes and the media worker. */
+const startLive = async () => {
+    // Previews (<token>.preview.<domain>) and deployed apps (<slug>.apps.<domain>) are routed before
+    // the API and Socket.IO see the request — see sandbox/hostRouter.js
+    require('./sandbox/hostRouter').install(server);
+
     // Sandbox: check Docker and clear workspaces left over from a previous run
     const sandbox = require('./sandbox');
     const { driver } = sandbox;
@@ -72,8 +81,20 @@ const PORT = process.env.PORT || 5000;
     } catch (err) {
         console.error('[mediasoup] Failed to create worker:', err);
     }
+};
+
+const PORT = process.env.PORT || 5000;
+(async () => {
+    if (process.env.REDIS_URL) {
+        redis = await connectRedis(process.env.REDIS_URL);
+        console.log('[redis] Connected');
+    }
+    ({ io } = createRealtime(server, { redis }));
+    app.set('socketio', io);
+    if (isLive()) await startLive();
+
     server.listen(PORT, '0.0.0.0', () => {
-        console.log(`Server started on port ${PORT}`);
+        console.log(`Server started on port ${PORT} (role: ${role()})`);
 
         // Skills nobody practises lose points, at most once a week each. Every server looks once an
         // hour whether the daily check is due, and one of them does it.
@@ -82,4 +103,7 @@ const PORT = process.env.PORT || 5000;
         setTimeout(decay, 30000);
         setInterval(decay, HOUR);
     });
-})();
+})().catch((err) => {
+    console.error('Could not start:', err.message);
+    process.exit(1);
+});

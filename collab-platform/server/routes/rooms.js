@@ -10,8 +10,7 @@ const Project = require('../models/Project');
 const File = require('../models/File');
 const { ROOM_WEIGHTS, computeRoomScore } = require('../utils/matchmaking');
 const { isValidId, idEquals, isRoomMember, getProjectDir } = require('../utils/access');
-const { stopAllForProject } = require('../utils/projectRunner');
-const { destroyDeployment } = require('../services/deployService');
+const { ask } = require('../utils/cluster');
 const voice = require('../voice/voiceManager');
 const { emitToUser } = require('../realtime/users');
 
@@ -177,7 +176,7 @@ router.get('/:id/voice', auth, async (req, res) => {
         const room = await Room.findById(req.params.id).select('owner members');
         if (!room) return res.status(404).json({ msg: 'Room not found' });
         if (!isRoomMember(room, req.user.id)) return res.status(403).json({ msg: 'Not a member of this room' });
-        res.json(await voice.roomState(req.params.id));
+        res.json(await ask(req.app.get('socketio'), 'voice:state', req.params.id));
     } catch (err) {
         console.error(err.message);
         res.status(500).json({ msg: 'Server Error' });
@@ -198,9 +197,7 @@ router.post('/:id/voice-channels', auth, async (req, res) => {
         if (fresh.voiceChannels.length >= voice.MAX_CHANNELS) return res.status(400).json({ msg: `A room can have up to ${voice.MAX_CHANNELS} voice channels` });
         fresh.voiceChannels.push({ _id: voice.newChannelId(), name, userLimit: cleanLimit(req.body.userLimit), createdBy: req.user.id });
         await fresh.save();
-        voice.invalidateRoom(req.params.id);
-        await voice.broadcastRoom(req.params.id);
-        res.status(201).json(await voice.roomState(req.params.id));
+        res.status(201).json(await ask(req.app.get('socketio'), 'voice:changed', req.params.id));
     } catch (err) {
         console.error(err.message);
         res.status(500).json({ msg: 'Server Error' });
@@ -224,9 +221,7 @@ router.patch('/:id/voice-channels/:channelId', auth, async (req, res) => {
         }
         if (req.body.userLimit !== undefined) channel.userLimit = cleanLimit(req.body.userLimit);
         await room.save();
-        voice.invalidateRoom(req.params.id);
-        await voice.broadcastRoom(req.params.id);
-        res.json(await voice.roomState(req.params.id));
+        res.json(await ask(req.app.get('socketio'), 'voice:changed', req.params.id));
     } catch (err) {
         console.error(err.message);
         res.status(500).json({ msg: 'Server Error' });
@@ -244,10 +239,7 @@ router.delete('/:id/voice-channels/:channelId', auth, async (req, res) => {
         if (room.voiceChannels.length <= 1) return res.status(400).json({ msg: 'A room needs at least one voice channel' });
         room.voiceChannels.pull(req.params.channelId);
         await room.save();
-        voice.closeChannel(req.params.channelId);
-        voice.invalidateRoom(req.params.id);
-        await voice.broadcastRoom(req.params.id);
-        res.json(await voice.roomState(req.params.id));
+        res.json(await ask(req.app.get('socketio'), 'voice:changed', req.params.id, req.params.channelId));
     } catch (err) {
         console.error(err.message);
         res.status(500).json({ msg: 'Server Error' });
@@ -517,12 +509,13 @@ router.delete('/:id', auth, async (req, res) => {
         if (!room) return res.status(404).json({ msg: 'Room not found' });
         if (!idEquals(room.owner, req.user.id)) return res.status(403).json({ msg: 'User not authorized' });
 
+        const io = req.app.get('socketio');
         const projects = await Project.find({ room: room._id }).select('_id');
         const projectIds = projects.map(p => p._id);
 
         for (const projectId of projectIds) {
-            await stopAllForProject(projectId);
-            await destroyDeployment(projectId);
+            await ask(io, 'project:stop', projectId);
+            await ask(io, 'deployment:destroy', projectId);
             fs.rm(getProjectDir(projectId), { recursive: true, force: true }, () => {});
         }
 
@@ -534,7 +527,6 @@ router.delete('/:id', auth, async (req, res) => {
         ]);
         await room.deleteOne();
 
-        const io = req.app.get('socketio');
         if (io) io.to(req.params.id).emit('room-deleted', { roomId: req.params.id });
 
         res.json({ msg: 'Room removed' });

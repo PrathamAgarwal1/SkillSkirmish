@@ -1,6 +1,7 @@
 // realtime/index.js — everything that runs over Socket.IO: rooms, chat, voice signaling, battles
 // and collaborative editing.
 const { Server } = require('socket.io');
+const { createAdapter } = require('@socket.io/redis-adapter');
 
 const Message = require('../models/Message');
 const User = require('../models/User');
@@ -15,10 +16,14 @@ const { userRoom, emitToUser, roomPresence } = require('./users');
 const { limitEvents } = require('./limits');
 const mediasoupManager = require('../mediasoup/mediasoupManager');
 const collabManager = require('../services/collabManager');
+const cluster = require('../utils/cluster');
 
-/** Attaches Socket.IO to the HTTP server. Returns { io }. */
-const createRealtime = (server) => {
-    const io = new Server(server, {
+/**
+ * Creates the Socket.IO server. With `redis`, messages also reach people connected to other servers.
+ * An api server only sends (see utils/cluster.js), so it accepts no connections itself.
+ */
+const createRealtime = (server, { redis } = {}) => {
+    const io = new Server({
         cors: {
             origin: allowedOrigins(),
             methods: ['GET', 'POST'],
@@ -26,6 +31,12 @@ const createRealtime = (server) => {
         },
         maxHttpBufferSize: 5e6 // Yjs updates can be large, but not unbounded
     });
+    if (redis) {
+        io.adapter(createAdapter(redis.pub, redis.sub));
+        cluster.listen(io);
+    }
+    if (!cluster.isLive()) return { io };
+    io.attach(server);
 
     // Track which mediasoup room each socket is in (for cleanup on disconnect)
     const socketMediasoupRooms = {}; // { socketId: Set<callId> }
