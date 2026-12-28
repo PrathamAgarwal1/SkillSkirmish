@@ -1,8 +1,7 @@
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('path');
-const { spawn } = require('child_process');
-const { startServer } = require('./helpers/server');
+const { startServer, nextEvent } = require('./helpers/server');
+const { startProcess } = require('./helpers/process');
 const { runSteps } = require('../utils/lifecycle');
 
 let s;
@@ -35,22 +34,10 @@ describe('stopping', () => {
         const { projectId } = await s.project(owner);
         const file = await File.create({ name: 'a.txt', path: 'a.txt', project: projectId, content: 'saved' });
 
-        // The signal is passed on as a message, because Windows can't deliver SIGTERM to a handler
-        const child = spawn(process.execPath, ['-e', "process.on('message', s => process.emit(s)); require('./index.js')"], {
-            cwd: path.join(__dirname, '..'),
-            env: { ...process.env, MONGO_URI: s.mongoUri, PORT: '58231', NODE_ENV: 'test' },
-            stdio: ['ignore', 'pipe', 'pipe', 'ipc']
-        });
-        let output = '';
-        for (const stream of [child.stdout, child.stderr]) stream.on('data', d => { output += d; });
-        const exited = new Promise(resolve => child.on('exit', resolve));
+        const server = await startProcess({ MONGO_URI: s.mongoUri, PORT: '58231' });
         try {
-            const socket = connect('http://127.0.0.1:58231', { transports: ['websocket'], auth: { token: owner.token }, reconnectionDelay: 200, reconnectionDelayMax: 200 });
-            await new Promise((resolve, reject) => {
-                socket.once('connect', resolve);
-                setTimeout(() => reject(new Error(`No connection:\n${output}`)), 15000).unref();
-            });
-            socket.io.reconnection(false);
+            const socket = connect(server.url, { transports: ['websocket'], auth: { token: owner.token }, reconnection: false });
+            await nextEvent(socket, 'connect');
             await socket.emitWithAck('collab:join-project', { projectId });
             const { state } = await socket.emitWithAck('collab:open-file', { projectId, fileId: file.id });
             const doc = new Y.Doc();
@@ -59,11 +46,10 @@ describe('stopping', () => {
             doc.getText('monaco').insert(5, ' and typed just now');
             await socket.emitWithAck('collab:get-presence', { projectId }); // the edit has arrived
 
-            child.send('SIGTERM');
-            assert.equal(await exited, 0, output);
+            assert.equal(await server.stop(), 0, server.output());
             assert.equal((await File.findById(file.id)).content, 'saved and typed just now');
         } finally {
-            child.kill();
+            server.kill();
         }
     });
 });
@@ -93,13 +79,19 @@ describe('health checks', () => {
 });
 
 describe('scheduled jobs', () => {
-    const { acquire, runEvery } = require('../utils/lease');
+    const { acquire, release, runEvery } = require('../utils/lease');
 
     test('ten servers at once: one does the job', async () => {
         let runs = 0;
         const results = await Promise.all(Array.from({ length: 10 }, () => runEvery('job', 60000, async () => { runs++; })));
         assert.equal(runs, 1);
         assert.equal(results.filter(Boolean).length, 1);
+    });
+
+    test('a lock that was given back can be taken again right away', async () => {
+        assert.deepEqual([await acquire('answer', 60000), await acquire('answer', 60000)], [true, false]);
+        await release('answer');
+        assert.equal(await acquire('answer', 60000), true);
     });
 
     test('the next run is possible once the time is up, also after a crash', async () => {

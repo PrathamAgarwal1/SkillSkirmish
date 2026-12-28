@@ -21,6 +21,9 @@ const acquire = async (name, ms, now = Date.now()) => {
     }
 };
 
+/** Gives a lease back early. Only the holder can. */
+const release = (name) => Lease.deleteOne({ _id: name, owner: ME });
+
 /**
  * Runs `job` unless any server started it less than `everyMs` ago. The lease is not given back when
  * the job is done: it is also what stops the next server, a second later, from repeating it.
@@ -31,4 +34,4 @@ const runEvery = async (name, everyMs, job) => {
     return true;
 };
 
-module.exports = { acquire, runEvery };
+module.exports = { acquire, release, runEvery };
