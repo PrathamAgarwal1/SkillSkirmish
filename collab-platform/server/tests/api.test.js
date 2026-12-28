@@ -27,6 +27,21 @@ describe('sign-in', () => {
     });
 });
 
+describe('response headers', () => {
+    test('API answers can not be framed, sniffed or run as a page', async () => {
+        const { headers } = await s.api.get('/api/health');
+        assert.equal(headers['content-security-policy'], "default-src 'none';frame-ancestors 'none'");
+        assert.equal(headers['x-content-type-options'], 'nosniff');
+        assert.match(headers['strict-transport-security'], /max-age=\d{7,}/);
+        assert.equal(headers['x-powered-by'], undefined);
+    });
+
+    test('deployed apps keep working: no such headers there', async () => {
+        const { headers } = await s.api.get('/apps/not-there/');
+        assert.equal(headers['content-security-policy'], undefined);
+    });
+});
+
 describe('project files', () => {
     test('members can write files; outsiders can not even list them', async () => {
         const [owner, outsider] = [await s.user(), await s.user()];

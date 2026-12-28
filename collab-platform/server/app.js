@@ -3,6 +3,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const helmet = require('helmet');
 
 const createApp = () => {
     const app = express();
@@ -31,6 +32,13 @@ const createApp = () => {
     app.use('/apps', appsRouter);
     app.use('/runtime', require('./sandbox/runtimePages'));
 
+    // The API only ever answers with JSON or downloads, so nothing it sends may run as a page.
+    // (Deployed apps and the runtime pages above need scripts, so they are not covered.)
+    app.use(helmet({
+        contentSecurityPolicy: { useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+        // The website lives on another origin and loads files from here
+        crossOriginResourcePolicy: { policy: 'cross-origin' }
+    }));
     app.use(cors(corsOptions));
     app.use(express.json({ limit: '50mb' }));
     app.use(express.urlencoded({ limit: '50mb', extended: true }));
