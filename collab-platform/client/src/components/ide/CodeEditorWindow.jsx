@@ -29,7 +29,8 @@ const CodeEditorWindow = ({
     const [collaborators, setCollaborators] = useState([]); // others editing this same file
     const editorRef = useRef(null);
     const monacoRef = useRef(null);
-    const cleanupRef = useRef(null);
+    const cleanupRef = useRef(null);   // ends live editing of this file
+    const aiCleanupRef = useRef(null); // apart from it: live editing starts and ends while the file is open
 
     // Yjs refs
     const ydocRef = useRef(null);
@@ -52,13 +53,7 @@ const CodeEditorWindow = ({
     }, [fileContent]);
 
     // Cleanup autocomplete on unmount
-    useEffect(() => {
-        return () => {
-            if (cleanupRef.current) {
-                cleanupRef.current();
-            }
-        };
-    }, []);
+    useEffect(() => () => aiCleanupRef.current?.(), []);
 
     // Setup socket connection listener for reactive collab initialization
     useEffect(() => {
@@ -492,13 +487,7 @@ const CodeEditorWindow = ({
 
         // --- Register AI Autocomplete Provider ---
         try {
-            const aiCleanup = registerAIAutocomplete(editor, monaco, () => currentLanguage);
-            // Store a separate ref for AI cleanup (don't overwrite collab cleanup)
-            const prevCleanup = cleanupRef.current;
-            cleanupRef.current = () => {
-                if (aiCleanup) aiCleanup();
-                if (prevCleanup) prevCleanup();
-            };
+            aiCleanupRef.current = registerAIAutocomplete(editor, monaco, () => currentLanguage);
         } catch (err) {
             console.warn('AI autocomplete registration failed:', err);
         }

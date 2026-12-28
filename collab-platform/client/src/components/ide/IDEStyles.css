@@ -310,12 +310,10 @@
 .console-controls {
     display: flex;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 4px 12px;
     border-top: 1px solid var(--gh-3e3e42);
     background: var(--gh-2d2d30);
     flex-shrink: 0;
-    height: 32px;
-    min-height: 32px;
 }
 
 .console-controls button {

@@ -87,7 +87,7 @@ export function registerAIAutocomplete(editor, monaco, getLanguage) {
             });
         },
 
-        freeInlineCompletions: () => {
+        disposeInlineCompletions: () => {
             // Cleanup
         }
     });
