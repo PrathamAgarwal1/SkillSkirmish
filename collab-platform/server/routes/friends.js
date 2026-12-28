@@ -7,34 +7,29 @@ const Friendship = require('../models/Friendship');
 const Notification = require('../models/Notification');
 const { pairKey } = require('../utils/friends');
 const { isValidId } = require('../utils/access');
+const { emitToUser, onlineAmong } = require('../realtime/users');
 
 const PUBLIC_FIELDS = 'username profilePicture bio battle.rating';
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const online = (req, userId) => !!req.app.get('userSocketMap')?.[String(userId)];
-
 /** Live updates: refreshes the friends list of both people, plus an optional notification. */
 async function notify(req, userId, { message, link, type = 'friend' } = {}) {
     const io = req.app.get('socketio');
-    const socketId = req.app.get('userSocketMap')?.[String(userId)];
     if (message) {
         const n = await new Notification({ user: userId, sender: req.user.id, message, type, link }).save();
-        if (socketId) io.to(socketId).emit('new-notification', n);
+        emitToUser(io, userId, 'new-notification', n);
     }
-    if (socketId) io.to(socketId).emit('friends:update');
+    emitToUser(io, userId, 'friends:update');
 }
-const refreshMe = (req) => {
-    const socketId = req.app.get('userSocketMap')?.[String(req.user.id)];
-    if (socketId) req.app.get('socketio').to(socketId).emit('friends:update');
-};
+const refreshMe = (req) => emitToUser(req.app.get('socketio'), req.user.id, 'friends:update');
 
-const shape = (req, u) => ({
+const shape = (u, online) => ({
     _id: u._id,
     username: u.username,
     profilePicture: u.profilePicture || '',
     bio: u.bio || '',
     rating: u.battle?.rating ?? 1200,
-    online: online(req, u._id)
+    online: online.has(String(u._id))
 });
 
 // @route GET /api/friends — friends, incoming and outgoing requests
@@ -43,12 +38,13 @@ router.get('/', auth, async (req, res) => {
         const rows = await Friendship.find({ users: req.user.id }).lean();
         const otherOf = (r) => String(r.users.find(u => String(u) !== req.user.id));
         const users = await User.find({ _id: { $in: rows.map(otherOf) } }).select(PUBLIC_FIELDS).lean();
+        const online = await onlineAmong(req.app.get('socketio'), users.map(u => String(u._id)));
         const byId = new Map(users.map(u => [String(u._id), u]));
         const out = { friends: [], incoming: [], outgoing: [] };
         for (const r of rows) {
             const u = byId.get(otherOf(r));
             if (!u) continue;
-            const item = { ...shape(req, u), since: r.acceptedAt || r.updatedAt };
+            const item = { ...shape(u, online), since: r.acceptedAt || r.updatedAt };
             if (r.status === 'accepted') out.friends.push(item);
             else if (String(r.requester) === req.user.id) out.outgoing.push(item);
             else out.incoming.push(item);
@@ -68,12 +64,13 @@ router.get('/search', auth, async (req, res) => {
     const users = await User.find({ _id: { $ne: req.user.id }, username: { $regex: `^${escapeRegex(q)}`, $options: 'i' } })
         .select(PUBLIC_FIELDS).limit(10).lean();
     const rows = await Friendship.find({ key: { $in: users.map(u => pairKey(u._id, req.user.id)) } }).lean();
+    const online = await onlineAmong(req.app.get('socketio'), users.map(u => String(u._id)));
     const rel = new Map(rows.map(r => [r.key, r]));
     res.json({
         users: users.map(u => {
             const r = rel.get(pairKey(u._id, req.user.id));
             const status = !r ? 'none' : r.status === 'accepted' ? 'friends' : String(r.requester) === req.user.id ? 'outgoing' : 'incoming';
-            return { ...shape(req, u), status };
+            return { ...shape(u, online), status };
         })
     });
 });

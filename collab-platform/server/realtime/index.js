@@ -11,11 +11,12 @@ const { resolveMentions } = require('../utils/mentions');
 const { readSession } = require('../utils/tokens');
 const { allowedOrigins } = require('../utils/origins');
 const { getProjectAccess, isRoomMember, isValidId, idEquals } = require('../utils/access');
+const { userRoom, emitToUser, roomPresence } = require('./users');
 const { limitEvents } = require('./limits');
 const mediasoupManager = require('../mediasoup/mediasoupManager');
 const collabManager = require('../services/collabManager');
 
-/** Attaches Socket.IO to the HTTP server. Returns { io, userSocketMap }. */
+/** Attaches Socket.IO to the HTTP server. Returns { io }. */
 const createRealtime = (server) => {
     const io = new Server(server, {
         cors: {
@@ -26,14 +27,12 @@ const createRealtime = (server) => {
         maxHttpBufferSize: 5e6 // Yjs updates can be large, but not unbounded
     });
 
-    const userSocketMap = {};
-
     // Track which mediasoup room each socket is in (for cleanup on disconnect)
     const socketMediasoupRooms = {}; // { socketId: Set<callId> }
     // Track which projects each socket joined (to rebroadcast presence on disconnect)
     const socketProjects = {}; // { socketId: Set<projectId> }
 
-    const roomUsers = {}; // { roomId: [ { userId, username, socketId } ] }
+    const sendPresence = async (roomId) => io.to(roomId).emit('roomUsers', await roomPresence(io, roomId));
 
     const MAX_CHAT_LENGTH = 4000; // room for a code snippet
     const msRoomKey = (callId) => `ms:${callId}`;
@@ -78,14 +77,11 @@ const createRealtime = (server) => {
     io.on('connection', (socket) => {
         const userId = socket.userId;
         limitEvents(socket);
-        userSocketMap[userId] = socket.id;
+        socket.data.userId = userId;
+        socket.data.joined = {}; // roomId -> when, so presence keeps its order
+        socket.join(userRoom(userId));
         voice.register(socket, { safe, ack });
         battles.register(socket, { safe, ack });
-
-        // Kept for older clients; identity is already known from the token.
-        socket.on('register-user', () => {
-            userSocketMap[userId] = socket.id;
-        });
 
         // --- ROOM LOGIC ---
         socket.on('joinRoom', safe('joinRoom', async ({ roomId } = {}) => {
@@ -95,16 +91,12 @@ const createRealtime = (server) => {
             const user = await User.findById(userId).select('username');
             if (!user) return;
 
-            socket.join(roomId);
-            if (!roomUsers[roomId]) roomUsers[roomId] = [];
-
             // Is this the first connection for this user in this room? (multiple tabs are allowed)
-            const isFirstJoin = !roomUsers[roomId].some(u => u.userId === userId);
-            if (!roomUsers[roomId].some(u => u.socketId === socket.id)) {
-                roomUsers[roomId].push({ userId, username: user.username, socketId: socket.id });
-            }
-
-            io.to(roomId).emit('roomUsers', roomUsers[roomId]);
+            const isFirstJoin = !(await roomPresence(io, roomId)).some(u => u.userId === userId);
+            socket.data.username = user.username;
+            socket.data.joined[roomId] = Date.now();
+            socket.join(roomId);
+            await sendPresence(roomId);
             socket.emit('voice:state', await voice.roomState(String(roomId)));
 
             if (isFirstJoin) {
@@ -115,20 +107,17 @@ const createRealtime = (server) => {
             }
         }));
 
-        socket.on('leaveRoom', ({ roomId } = {}) => {
-            if (roomUsers[roomId]) {
-                // Only this socket leaves — other tabs of the same user stay connected
-                roomUsers[roomId] = roomUsers[roomId].filter(u => u.socketId !== socket.id);
-                io.to(roomId).emit('roomUsers', roomUsers[roomId]);
-            }
+        // Only this socket leaves: other tabs of the same user stay connected
+        socket.on('leaveRoom', safe('leaveRoom', async ({ roomId } = {}) => {
+            if (!socket.data.joined[roomId]) return;
+            delete socket.data.joined[roomId];
             socket.leave(roomId);
-        });
+            await sendPresence(roomId);
+        }));
 
-        socket.on('getRoomUsers', ({ roomId } = {}) => {
-            if (socket.rooms.has(roomId) && roomUsers[roomId]) {
-                socket.emit('roomUsers', roomUsers[roomId]);
-            }
-        });
+        socket.on('getRoomUsers', safe('getRoomUsers', async ({ roomId } = {}) => {
+            if (socket.data.joined[roomId]) socket.emit('roomUsers', await roomPresence(io, roomId));
+        }));
 
         // Manual "refresh" button in the room UI
         socket.on('room-update', () => {
@@ -176,8 +165,7 @@ const createRealtime = (server) => {
                     relatedId: room._id,
                     message: `${sender?.username || 'Someone'} mentioned you in ${room.name}: "${snippet}${body.length > 80 ? '…' : ''}"`
                 }).save();
-                const target = userSocketMap[String(user._id)];
-                if (target) io.to(target).emit('new-notification', notification);
+                emitToUser(io, user._id, 'new-notification', notification);
             }
         }));
 
@@ -186,17 +174,12 @@ const createRealtime = (server) => {
             // Username is read from the DB, not trusted from the payload
             const user = await User.findById(userId).select('username');
             if (!user) return;
-            for (const roomId in roomUsers) {
-                let updated = false;
-                roomUsers[roomId] = roomUsers[roomId].map(u => {
-                    if (u.userId === userId) {
-                        updated = true;
-                        return { ...u, username: user.username };
-                    }
-                    return u;
-                });
-                if (updated) io.to(roomId).emit('roomUsers', roomUsers[roomId]);
+            const rooms = new Set();
+            for (const s of await io.in(userRoom(userId)).fetchSockets()) {
+                s.data.username = user.username;
+                Object.keys(s.data.joined || {}).forEach(id => rooms.add(id));
             }
+            await Promise.all([...rooms].map(sendPresence));
             io.emit('dashboard-update', { userId });
         }));
 
@@ -410,13 +393,9 @@ const createRealtime = (server) => {
         // ========================================================
 
         socket.on('disconnect', async () => {
-            // Remove user from all rooms they were in
-            for (const roomId in roomUsers) {
-                if (roomUsers[roomId].some(u => u.socketId === socket.id)) {
-                    roomUsers[roomId] = roomUsers[roomId].filter(u => u.socketId !== socket.id);
-                    io.to(roomId).emit('roomUsers', roomUsers[roomId]);
-                }
-                if (roomUsers[roomId].length === 0) delete roomUsers[roomId];
+            // Socket.IO has already taken this socket out of its rooms: tell the people still there
+            for (const roomId of Object.keys(socket.data.joined)) {
+                sendPresence(roomId).catch(err => console.error('[presence]', err.message));
             }
 
             // Cleanup mediasoup peers on disconnect
@@ -435,12 +414,10 @@ const createRealtime = (server) => {
                 console.error('[collab] disconnect cleanup error:', err.message);
             }
             delete socketProjects[socket.id];
-
-            if (userSocketMap[userId] === socket.id) delete userSocketMap[userId];
         });
     });
 
-    return { io, userSocketMap };
+    return { io };
 };
 
 module.exports = { createRealtime };

@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { emitToUser } = require('../realtime/users');
 const auth = require('../middleware/auth');
 const User = require('../models/User');
 const Room = require('../models/Room');
@@ -238,15 +239,7 @@ router.put('/', auth, async (req, res) => {
                 await Notification.insertMany(notificationsToInsert);
 
                 const io = req.app.get('socketio');
-                const userSocketMap = req.app.get('userSocketMap');
-                if (io && userSocketMap) {
-                    membersToNotify.forEach(memberId => {
-                        const socketId = userSocketMap[memberId];
-                        if (socketId) {
-                            io.to(socketId).emit('new-notification', { message });
-                        }
-                    });
-                }
+                membersToNotify.forEach(memberId => emitToUser(io, memberId, 'new-notification', { message }));
             }
         }
 

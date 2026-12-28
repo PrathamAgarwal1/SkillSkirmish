@@ -13,6 +13,7 @@ const { isValidId, idEquals, isRoomMember, getProjectDir } = require('../utils/a
 const { stopAllForProject } = require('../utils/projectRunner');
 const { destroyDeployment } = require('../services/deployService');
 const voice = require('../voice/voiceManager');
+const { emitToUser } = require('../realtime/users');
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -23,13 +24,6 @@ router.param('id', (req, res, next, id) => {
     if (!isValidId(id)) return res.status(404).json({ msg: 'Room not found' });
     next();
 });
-
-const emitToUser = (req, userId, event, payload) => {
-    const io = req.app.get('socketio');
-    const userSocketMap = req.app.get('userSocketMap');
-    const socketId = userSocketMap && userSocketMap[userId.toString()];
-    if (io && socketId) io.to(socketId).emit(event, payload);
-};
 
 const isFull = (room) => (room.members || []).length + 1 >= (room.capacity || 10);
 
@@ -68,7 +62,7 @@ const sendRoomInvite = async (req, res, roomId, targetUserId, message) => {
         relatedId: room._id
     }).save();
 
-    emitToUser(req, targetUserId, 'new-notification', newNotif);
+    emitToUser(req.app.get('socketio'), targetUserId, 'new-notification', newNotif);
     return res.json({ msg: 'Invitation sent' });
 };
 
@@ -444,7 +438,7 @@ router.post('/:id/request-join', auth, async (req, res) => {
             relatedId: room._id
         }).save();
 
-        emitToUser(req, room.owner, 'new-notification', newNotif);
+        emitToUser(req.app.get('socketio'), room.owner, 'new-notification', newNotif);
 
         res.json({ msg: 'Join request sent to owner' });
     } catch (err) {
@@ -486,7 +480,7 @@ router.post('/:id/approve-join', auth, async (req, res) => {
             message: `Your request to join ${room.name} was approved!`,
             relatedId: room._id
         }).save();
-        emitToUser(req, userId, 'new-notification', newNotif);
+        emitToUser(req.app.get('socketio'), userId, 'new-notification', newNotif);
 
         // Tell everyone in the room about the updated member list
         const updated = await Room.findById(req.params.id).populate('members', 'username');

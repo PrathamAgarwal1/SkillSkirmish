@@ -13,6 +13,7 @@ const { createProjectFiles } = require('../utils/templateManager');
 const { isValidId, isRoomMember, getProjectDir } = require('../utils/access');
 const { stopAllForProject } = require('../utils/projectRunner');
 const { destroyDeployment } = require('../services/deployService');
+const { emitToUser } = require('../realtime/users');
 const { encrypt, decrypt, validateKey } = require('../utils/secrets');
 
 const PROJECT_TYPES = Project.schema.path('projectType').enumValues;
@@ -117,7 +118,6 @@ router.post('/', [auth, checkRoomAccess], async (req, res) => {
         // --- NOTIFICATION LOGIC ---
         const sender = await User.findById(req.user.id).select('username');
         const io = req.app.get('socketio');
-        const userSocketMap = req.app.get('userSocketMap');
 
         // Notify other members
         if (room.members && room.members.length > 0) {
@@ -130,10 +130,7 @@ router.post('/', [auth, checkRoomAccess], async (req, res) => {
                     await notification.save();
 
                     // Send Socket Event
-                    const socketId = userSocketMap[memberId.toString()];
-                    if (socketId) {
-                        io.to(socketId).emit('new-notification', notification);
-                    }
+                    emitToUser(io, memberId, 'new-notification', notification);
                 }
             }
         }

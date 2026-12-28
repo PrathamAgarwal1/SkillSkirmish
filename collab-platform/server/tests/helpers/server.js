@@ -22,9 +22,8 @@ const startServer = async () => {
     const { createRealtime } = require('../../realtime');
     const app = createApp();
     const server = http.createServer(app);
-    const { io, userSocketMap } = createRealtime(server);
+    const { io } = createRealtime(server);
     app.set('socketio', io);
-    app.set('userSocketMap', userSocketMap);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const url = `http://127.0.0.1:${server.address().port}`;
 

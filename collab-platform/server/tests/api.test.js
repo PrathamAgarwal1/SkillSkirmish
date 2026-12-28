@@ -155,6 +155,39 @@ describe('sockets', () => {
         assert.equal(leaked, false);
     });
 
+    test('presence lists every tab once, and notices a closed tab', async () => {
+        const [owner, member] = [await s.user(), await s.user()];
+        const { roomId } = await s.project(owner, [member]);
+        const join = async (u) => {
+            const socket = await s.socket(u.token);
+            const joined = nextEvent(socket, 'roomUsers');
+            socket.emit('joinRoom', { roomId });
+            return { socket, users: (await joined).map(x => x.username) };
+        };
+        const first = await join(owner);
+        await join(member);
+        const third = await join(owner);
+        assert.deepEqual(third.users, [owner.username, member.username, owner.username]);
+        const left = nextEvent(first.socket, 'roomUsers');
+        third.socket.disconnect();
+        assert.deepEqual((await left).map(x => x.username), [owner.username, member.username]);
+    });
+
+    test('a notification reaches all of a person\'s tabs, and friends show as online', async () => {
+        const [one, two] = [await s.user(), await s.user()];
+        const tabs = [await s.socket(two.token), await s.socket(two.token)];
+        const got = Promise.all(tabs.map(tab => nextEvent(tab, 'new-notification')));
+        await s.api.post('/api/friends/request').set('x-auth-token', one.token).send({ userId: two.id });
+        assert.match((await got)[0].message, /friend request/);
+        await s.api.post(`/api/friends/${one.id}/accept`).set('x-auth-token', two.token);
+
+        const friendsOfOne = async () => (await s.api.get('/api/friends').set('x-auth-token', one.token)).body.friends;
+        assert.equal((await friendsOfOne())[0].online, true);
+        tabs.forEach(tab => tab.disconnect());
+        await new Promise(r => setTimeout(r, 100));
+        assert.equal((await friendsOfOne())[0].online, false);
+    });
+
     test('two people editing one file end up with the same text', async () => {
         const Y = require('yjs');
         const File = require('../models/File');

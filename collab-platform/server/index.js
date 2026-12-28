@@ -11,9 +11,8 @@ const { runSkillDecay } = require('./workers/skillDecay');
 
 const app = createApp();
 const server = http.createServer(app);
-const { io, userSocketMap } = createRealtime(server);
+const { io } = createRealtime(server);
 app.set('socketio', io);
-app.set('userSocketMap', userSocketMap);
 
 // Previews (<token>.preview.<domain>) and deployed apps (<slug>.apps.<domain>) are routed before
 // the API and Socket.IO see the request — see sandbox/hostRouter.js
