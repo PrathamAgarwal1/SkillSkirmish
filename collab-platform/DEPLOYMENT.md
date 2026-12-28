@@ -128,7 +128,7 @@ sudo -iu skillskirmish
 git clone https://github.com/PrathamAgarwal1/SkillSkirmish.git
 cd SkillSkirmish/collab-platform/server
 npm ci --omit=dev
-npm run sandbox:build        # Node.js 22, Python 3.12 and ML (Jupyter/pandas/PyTorch/Kaggle); ~10–20 min
+npm run sandbox:build        # all environments (Node.js, Python, ML, Go, Rust, C/C++, Java); ~15–30 min
 ```
 
 Images are built automatically on first use if you skip this, but then the first person to run a project waits for the build.

@@ -8,6 +8,7 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "sandbox:build": "node scripts/buildSandboxImages.js",
+    "sandbox:test": "node scripts/testSandboxes.js",
     "smoke": "node scripts/smoke.js"
   },
   "keywords": [],
