@@ -23,7 +23,9 @@ const checkEnv = (env = process.env) => {
         }
         if (!env.CLIENT_URL && !env.FRONTEND_URL) warnings.push('CLIENT_URL is not set. A website on another address will be blocked by CORS.');
         if (!env.SECRETS_KEY) warnings.push('SECRETS_KEY is not set, so projects\' environment variables are encrypted with JWT_SECRET. Changing JWT_SECRET would make them unreadable.');
-        if (env.ADMIN_KEY && env.ADMIN_KEY.length < 16) warnings.push('ADMIN_KEY is shorter than 16 characters.');
+        for (const key of ['ADMIN_KEY', 'METRICS_TOKEN']) {
+            if (env[key] && env[key].length < 16) warnings.push(`${key} is shorter than 16 characters.`);
+        }
     }
     const role = env.SERVER_ROLE || 'all';
     if (!ROLES.includes(role)) errors.push(`SERVER_ROLE must be one of ${ROLES.join(', ')}, not "${role}".`);

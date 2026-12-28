@@ -1,4 +1,5 @@
 // utils/tokens.js — the only place that signs and checks sign-in tokens (REST, sockets, gallery).
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 
 const SESSION_SECONDS = 10 * 60 * 60;
@@ -21,4 +22,10 @@ const readSession = (token) => {
     try { return token ? verifySession(token) : null; } catch { return null; }
 };
 
-module.exports = { signSession, verifySession, readSession, ALGORITHM };
+/** Compares two secrets in constant time, so the answer's speed doesn't tell how much was right. */
+const sameSecret = (given, expected) => {
+    const [a, b] = [given, expected].map(s => crypto.createHash('sha256').update(String(s)).digest());
+    return crypto.timingSafeEqual(a, b);
+};
+
+module.exports = { signSession, verifySession, readSession, sameSecret, ALGORITHM };

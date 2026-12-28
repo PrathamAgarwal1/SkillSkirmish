@@ -18,6 +18,7 @@
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
     "@huggingface/inference": "^4.13.10",
+    "@prometheus-io/client": "^0.16.1",
     "@socket.io/redis-adapter": "^8.3.0",
     "adm-zip": "^0.5.18",
     "archiver": "^6.0.2",

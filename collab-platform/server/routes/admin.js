@@ -1,6 +1,6 @@
 const express = require('express');
-const crypto = require('crypto');
 const router = express.Router();
+const { sameSecret } = require('../utils/tokens');
 const { runSkillDecay } = require('../workers/skillDecay');
 const { getUsageStats, resetUsageStats } = require('../services/aiService');
 
@@ -10,9 +10,7 @@ const requireAdminKey = (req, res, next) => {
     const provided = req.header('x-admin-key') || '';
     if (!expected) return res.status(404).json({ msg: 'Not found' });
 
-    const a = Buffer.from(String(provided));
-    const b = Buffer.from(String(expected));
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    if (!sameSecret(provided, expected)) {
         return res.status(403).json({ msg: 'Forbidden' });
     }
     next();

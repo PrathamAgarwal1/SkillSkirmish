@@ -8,6 +8,8 @@ require('./middleware/asyncErrors').install();
 const limits = require('./middleware/limits');
 const { liveOnly } = require('./utils/cluster');
 const { installBodyParsers } = require('./middleware/body');
+const { requestLog } = require('./utils/logger');
+const { measure } = require('./utils/metrics');
 
 const createApp = () => {
     const app = express();
@@ -15,6 +17,7 @@ const createApp = () => {
     // Behind Render/Railway/Vercel proxies: needed for correct client IPs (rate limiting)
     app.set('trust proxy', 1);
     app.disable('x-powered-by');
+    app.use(requestLog, measure);
 
     // Website origins allowed to call the API (includes CLIENT_URL) — see utils/origins.js
     const allowedOrigins = require('./utils/origins').allowedOrigins();
@@ -26,7 +29,8 @@ const createApp = () => {
             return callback(new Error('The CORS policy for this site does not allow access from the specified Origin.'), false);
         },
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-        credentials: true
+        credentials: true,
+        exposedHeaders: ['X-Request-Id']
     };
 
     // Text shrinks to about a fifth. Answers under 1 KB would hardly gain anything.
@@ -49,6 +53,7 @@ const createApp = () => {
     app.use(cors(corsOptions));
     // Before the limits: a load balancer asks every few seconds
     app.use('/api/health', require('./routes/health'));
+    app.use('/api/metrics', require('./routes/metrics'));
     app.use('/api', limits.everything);
     installBodyParsers(app);
 
@@ -92,7 +97,7 @@ const createApp = () => {
         const status = err.status || err.statusCode || (err.type === 'entity.parse.failed' ? 400 : 500);
         if (status >= 500) console.error('[express] Unhandled error:', err);
         if (res.headersSent) return res.destroy(); // too late to answer properly
-        res.status(status).json({ msg: status >= 500 ? 'Server Error' : err.message });
+        res.status(status).json(status >= 500 ? { msg: 'Server Error', requestId: req.id } : { msg: err.message });
     });
 
     return app;

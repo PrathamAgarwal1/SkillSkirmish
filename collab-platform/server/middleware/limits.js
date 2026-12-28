@@ -3,6 +3,7 @@
 // Signed-in actions are counted per user, not per address: a whole college can share one address.
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const { LimitStore } = require('./limitStore');
+const { limited } = require('../utils/metrics');
 
 const MINUTE = 60 * 1000;
 const byIp = (req) => ipKeyGenerator(req.ip);
@@ -16,6 +17,10 @@ const limit = ({ name, windowMs = MINUTE, max, key = byUser, message, ...rest })
     keyGenerator: (req) => `${name}:${key(req)}`,
     // `message` as well: the IDE shows that field for run and upload errors
     message: { success: false, msg: message, message },
+    handler: (req, res, next, options) => {
+        limited.inc({ limit: name });
+        res.status(options.statusCode).json(options.message);
+    },
     standardHeaders: true,
     legacyHeaders: false,
     ...rest

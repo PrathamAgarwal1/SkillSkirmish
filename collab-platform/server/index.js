@@ -1,5 +1,6 @@
 // index.js — starts the server: database, sandbox, media worker, then the HTTP port.
 require('dotenv').config();
+require('./utils/logger').installLogger();
 require('./config/env').requireValidEnv();
 const http = require('http');
 const mongoose = require('mongoose');
@@ -91,7 +92,10 @@ const PORT = process.env.PORT || 5000;
     }
     ({ io } = createRealtime(server, { redis }));
     app.set('socketio', io);
-    if (isLive()) await startLive();
+    if (isLive()) {
+        await startLive();
+        require('./utils/metrics').watchLive(io);
+    }
 
     server.listen(PORT, '0.0.0.0', () => {
         console.log(`Server started on port ${PORT} (role: ${role()})`);
