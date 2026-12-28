@@ -41,7 +41,10 @@
     "yjs": "^13.6.27"
   },
   "devDependencies": {
-    "nodemon": "^3.1.10"
+    "mongodb-memory-server-core": "^12.1.0",
+    "nodemon": "^3.1.10",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.3.2"
   },
   "engines": {
     "node": ">=20"

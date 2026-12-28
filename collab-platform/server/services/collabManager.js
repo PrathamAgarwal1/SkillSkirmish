@@ -284,6 +284,7 @@ function startAutoSave() {
             }
         }
     }, AUTO_SAVE_INTERVAL);
+    autoSaveTimer.unref(); // don't keep a finished process (tests, scripts) alive
     console.log('[collab] Auto-save started (every 30s)');
 }
 

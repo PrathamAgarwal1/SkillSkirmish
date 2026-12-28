@@ -1,0 +1,100 @@
+// The API as a client sees it: real HTTP and Socket.IO requests against a real (temporary) database.
+const { test, describe, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { startServer, nextEvent } = require('./helpers/server');
+
+let s;
+before(async () => { s = await startServer(); });
+after(() => s.stop());
+
+describe('sign-in', () => {
+    test('register, log in, and read your own account', async () => {
+        const account = { username: 'ada', email: 'Ada@Example.test', password: 'correct horse' };
+        const registered = await s.api.post('/api/auth/register').send(account);
+        assert.equal(registered.status, 200);
+
+        const login = await s.api.post('/api/auth/login').send({ email: 'ada@example.test', password: account.password });
+        assert.equal(login.status, 200);
+        const me = await s.api.get('/api/auth').set('x-auth-token', login.body.token);
+        assert.equal(me.body.username, 'ada');
+        assert.equal(me.body.password, undefined);
+    });
+
+    test('a wrong password and a missing or broken token are refused', async () => {
+        assert.equal((await s.api.post('/api/auth/login').send({ email: 'ada@example.test', password: 'nope' })).status, 400);
+        assert.equal((await s.api.get('/api/auth')).status, 401);
+        assert.equal((await s.api.get('/api/auth').set('x-auth-token', 'abc.def.ghi')).status, 401);
+    });
+});
+
+describe('project files', () => {
+    test('members can write files; outsiders can not even list them', async () => {
+        const [owner, outsider] = [await s.user(), await s.user()];
+        const { projectId } = await s.project(owner);
+        const as = (u, req) => req.set('x-auth-token', u.token);
+
+        const made = await as(owner, s.api.post('/api/files')).send({ projectId, path: 'src/index.js', content: 'let a = 1;' });
+        assert.equal(made.status, 200);
+        const list = await as(owner, s.api.get(`/api/files/project/${projectId}`));
+        assert.deepEqual(list.body.map(f => f.path), ['src/index.js']);
+
+        assert.equal((await as(outsider, s.api.get(`/api/files/project/${projectId}`))).status, 403);
+        assert.equal((await as(outsider, s.api.get(`/api/files/${made.body._id}`))).status, 403);
+        assert.equal((await as(outsider, s.api.put(`/api/files/${made.body._id}`)).send({ content: 'x' })).status, 403);
+    });
+});
+
+describe('sockets', () => {
+    test('a socket without a valid token cannot connect', async () => {
+        await assert.rejects(s.socket('nonsense'), /Invalid token/);
+    });
+
+    test('chat reaches the room, and only the room', async () => {
+        const [owner, member, outsider] = [await s.user(), await s.user(), await s.user()];
+        const { roomId } = await s.project(owner, [member]);
+        const [a, b, c] = await Promise.all([owner, member, outsider].map(u => s.socket(u.token)));
+
+        for (const socket of [a, b]) {
+            const joined = nextEvent(socket, 'roomUsers');
+            socket.emit('joinRoom', { roomId });
+            await joined;
+        }
+        const refused = nextEvent(c, 'room-error');
+        c.emit('joinRoom', { roomId });
+        assert.match((await refused).msg, /not a member/);
+
+        let leaked = false;
+        c.on('message', () => { leaked = true; });
+        const got = nextEvent(b, 'message');
+        a.emit('chatMessage', { roomId, text: 'hello' });
+        assert.equal((await got).text, 'hello');
+        c.emit('chatMessage', { roomId, text: 'let me in' });
+        await new Promise(r => setTimeout(r, 100));
+        assert.equal(leaked, false);
+    });
+
+    test('two people editing one file end up with the same text', async () => {
+        const Y = require('yjs');
+        const File = require('../models/File');
+        const [owner, member] = [await s.user(), await s.user()];
+        const { projectId } = await s.project(owner, [member]);
+        const file = await File.create({ name: 'a.txt', path: 'a.txt', project: projectId, content: 'middle' });
+        const open = async (u) => {
+            const socket = await s.socket(u.token);
+            await socket.emitWithAck('collab:join-project', { projectId });
+            const { state } = await socket.emitWithAck('collab:open-file', { projectId, fileId: file.id });
+            const doc = new Y.Doc();
+            Y.applyUpdate(doc, new Uint8Array(state));
+            doc.on('update', (update, origin) => origin !== 'remote' && socket.emit('collab:sync-update', { projectId, fileId: file.id, update: Array.from(update) }));
+            socket.on('collab:sync-update', ({ update }) => Y.applyUpdate(doc, new Uint8Array(update), 'remote'));
+            return { socket, text: doc.getText('monaco') };
+        };
+        const [one, two] = [await open(owner), await open(member)];
+        const both = Promise.all([nextEvent(one.socket, 'collab:sync-update'), nextEvent(two.socket, 'collab:sync-update')]);
+        one.text.insert(0, 'start ');
+        two.text.insert(6, ' end');
+        await both;
+        assert.equal(one.text.toString(), 'start middle end');
+        assert.equal(two.text.toString(), 'start middle end');
+    });
+});
