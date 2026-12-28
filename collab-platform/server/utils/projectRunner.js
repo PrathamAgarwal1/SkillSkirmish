@@ -12,6 +12,7 @@ const { fileCommand, packageCommand } = require('../sandbox/compiled');
 const { reconcileProject } = require('../sandbox/fileSync');
 const { getProjectDir, resolveProjectPath, sanitizeRelPath } = require('./access');
 const { decryptEnv } = require('./secrets');
+const { createQueue } = require('./queue');
 
 const { driver } = sandbox;
 
@@ -19,6 +20,11 @@ const { driver } = sandbox;
 const processes = new Map();
 // projectId -> { phase, target, previewUrl, startedAt, error }
 const runState = new Map();
+
+// Projects being started: `processes` only knows them once their command runs, after the installs
+const starting = new Set();
+// Starting a sandbox and installing packages is the heaviest thing this server does
+const startQueue = createQueue({ concurrency: sandbox.config.LIMITS.parallelStarts });
 
 const MAX_LOG_ENTRIES = 1000;
 const pushLog = (logs, entry) => {
@@ -97,7 +103,14 @@ const execToCompletion = (projectId, execId, cmd, { cwd = '', env, onLine }) => 
 });
 
 /** Starts the sandbox (if needed) and installs dependencies whose manifests changed. */
-const prepareWorkspace = async (projectId, io, { config, dir, env }) => {
+const prepareWorkspace = (projectId, io, setup) => startQueue.run(() => prepareNow(projectId, io, setup), {
+    onPosition: (n) => {
+        emitter(io, projectId).console(`⏳ The server is busy: you are number ${n} in line`, 'info');
+        setState(io, projectId, { phase: 'waiting' });
+    }
+});
+
+const prepareNow = async (projectId, io, { config, dir, env }) => {
     const out = emitter(io, projectId);
     await driver.ensureWorkspace(String(projectId), config.env, dir, (line) => out.console(line, 'info'));
     sandbox.touch(projectId);
@@ -132,8 +145,8 @@ const prepareWorkspace = async (projectId, io, { config, dir, env }) => {
     return true;
 };
 
-/** Resolves once the app answers HTTP (any status), or false after `timeoutMs`. */
-const waitForHttp = (getPort, timeoutMs = 180000) => new Promise((resolve) => {
+/** Resolves once the app answers HTTP (any status), or false after `timeoutMs` or when it has stopped. */
+const waitForHttp = (getPort, isAlive, timeoutMs = 180000) => new Promise((resolve) => {
     const started = Date.now();
     const attempt = () => {
         const port = getPort();
@@ -145,7 +158,7 @@ const waitForHttp = (getPort, timeoutMs = 180000) => new Promise((resolve) => {
         req.on('timeout', () => req.destroy());
         req.on('error', retry);
     };
-    const retry = () => (Date.now() - started > timeoutMs ? resolve(false) : setTimeout(attempt, 1500));
+    const retry = () => (!isAlive() || Date.now() - started > timeoutMs ? resolve(false) : setTimeout(attempt, 1500));
     attempt();
 });
 
@@ -157,8 +170,10 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
     if (processes.has(`run-${id}`)) {
         return { success: false, message: 'Project is already running. Stop it first.' };
     }
+    if (starting.has(id)) return { success: false, message: 'Project is already starting.' };
     const out = emitter(io, id);
 
+    starting.add(id);
     try {
         setState(io, id, { phase: 'preparing', target: null, previewUrl: null, error: null, startedAt: Date.now() });
         let { project, dir, config } = await loadRunConfig(id, io);
@@ -219,7 +234,7 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
 
         if (target.preview) {
             // Tell everyone once the app actually answers
-            waitForHttp(() => driver.getHostPort(id)).then((ready) => {
+            waitForHttp(() => driver.getHostPort(id), () => processes.has(processId)).then((ready) => {
                 if (!processes.has(processId)) return;
                 if (ready) {
                     out.console(`✅ Live at ${previewUrl}`, 'success');
@@ -247,6 +262,8 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
         out.console(`❌ Failed to start project: ${err.message}`, 'error');
         setState(io, id, { phase: 'error', error: err.message });
         return { success: false, message: err.message };
+    } finally {
+        starting.delete(id);
     }
 };
 
@@ -268,12 +285,15 @@ const getConsoleOutput = (projectId) => {
 
 const isProjectRunning = (projectId) => processes.has(`run-${projectId}`);
 
+const getProjectPhase = (projectId) => runState.get(String(projectId))?.phase || 'stopped';
+
 const getProjectStatus = (projectId) => {
     const id = String(projectId);
     const state = runState.get(id) || {};
     return {
         running: isProjectRunning(id),
-        phase: isProjectRunning(id) ? (state.phase || 'running') : (state.phase === 'error' ? 'error' : 'stopped'),
+        // While it is starting there is no process yet, but someone who just opened the project should see it
+        phase: isProjectRunning(id) || starting.has(id) ? (state.phase || 'running') : (state.phase === 'error' ? 'error' : 'stopped'),
         target: state.target || null,
         previewUrl: isProjectRunning(id) ? sandbox.getPreviewUrl(id) : null,
         startedAt: state.startedAt || null,
@@ -518,11 +538,13 @@ module.exports = {
     getConsoleOutput,
     isProjectRunning,
     getProjectStatus,
+    getProjectPhase,
     getRunConfig,
     getProcessInfo,
     installPackage,
     syncFiles,
     stopAllForProject,
     executeCommand,
+    queueStats: startQueue.stats,
     buildEnv
 };

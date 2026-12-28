@@ -72,6 +72,8 @@ const LIMITS = {
     pids: int('SANDBOX_PIDS', 1024),
     idleMinutes: int('SANDBOX_IDLE_MINUTES', 30),
     maxWorkspaces: int('SANDBOX_MAX_WORKSPACES', 20),
+    // Sandboxes that may start and install at the same time; the others wait in line
+    parallelStarts: int('SANDBOX_PARALLEL_STARTS', 3),
     appMemory: process.env.DEPLOY_MEMORY || '512m',
     appCpus: process.env.DEPLOY_CPUS || '0.5',
     buildTimeoutMs: int('DEPLOY_BUILD_TIMEOUT_SECONDS', 900) * 1000

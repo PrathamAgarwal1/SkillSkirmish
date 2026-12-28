@@ -230,7 +230,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         const handleStatus = (status) => {
             if (status.projectId !== projectId) return;
             setRunPhase(status.phase || 'stopped');
-            setIsProjectRunning(['preparing', 'installing', 'starting', 'running'].includes(status.phase));
+            setIsProjectRunning(['waiting', 'preparing', 'installing', 'starting', 'running'].includes(status.phase));
             if (status.previewUrl) setPreviewUrl(status.previewUrl);
             if (status.phase === 'stopped') setPreviewUrl('');
         };
@@ -725,6 +725,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     };
 
     const phaseLabel = {
+        waiting: '⏳ Waiting in line…',
         preparing: '⏳ Preparing sandbox…',
         installing: '📦 Installing dependencies…',
         starting: '🚀 Starting…',
