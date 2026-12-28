@@ -91,9 +91,25 @@ export const writeProjectFile = async (projectId, path, content) => {
  * namespace and returns the value of the last expression. Resolves with
  * { result: { ok, value, figures, ename, evalue, traceback }, files: [changed text files] }.
  */
-export const run = ({ code, filename, mode = 'script', requirements = [], cwd = '' }) => serial(() => {
+export const run = ({ code, filename, mode = 'script', requirements = [], cwd = '', ...more }) => serial(() => {
     if (interrupt) interrupt[0] = 0;
-    return call({ type: 'run', code, filename, mode, requirements, cwd });
+    return call({ type: 'run', code, filename, mode, requirements, cwd, ...more });
+});
+
+const PYTEST = (resultsFile) => `
+import sys, pytest
+sys.dont_write_bytecode = True  # a file changed twice within a second would look unchanged
+raise SystemExit(int(pytest.main(["-p", "no:cacheprovider", "--color=no", "--junitxml=${resultsFile}"])))
+`;
+
+/** Runs pytest in folder `cwd`. Resolves like run(), with the results file's text in `taken`. */
+export const runTests = ({ files, cwd, resultsFile, requirements }) => run({
+    code: PYTEST(resultsFile),
+    filename: 'pytest',
+    cwd,
+    requirements: [...requirements, { spec: 'pytest', name: 'pytest', supported: true }],
+    packagesFrom: files.filter(f => f.path.endsWith('.py') && (!cwd || f.path.startsWith(`${cwd}/`))).map(f => f.content),
+    take: cwd ? `${cwd}/${resultsFile}` : resultsFile
 });
 
 export const resetCells = () => serial(() => call({ type: 'reset-cells' }));

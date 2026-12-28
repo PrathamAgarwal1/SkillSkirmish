@@ -30,7 +30,7 @@ const record = async (io, { projectId, userId, output = '', ...run }) => {
 
 /** Newest first, without output. */
 const list = async (projectId) => (await Run.find({ project: projectId })
-    .select('-output -tests.message -tests.name -tests.suite -tests.file')
+    .select('-output -tests.message -tests.name -tests.suite -tests.file -tests.line')
     .sort({ at: -1 }).limit(KEEP).populate('user', 'username').lean()).map(summary);
 
 module.exports = { record, list, summary, KEEP, MAX_OUTPUT };

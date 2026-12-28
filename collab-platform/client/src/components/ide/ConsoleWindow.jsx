@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 
-const ConsoleWindow = ({ logs = [], onClearLogs, onShowRuns, isRunning, collapsed, onToggleCollapse }) => {
+const ConsoleWindow = ({ logs = [], onClearLogs, onShowRuns, onShowTests, isRunning, collapsed, onToggleCollapse }) => {
     const consoleEndRef = useRef(null);
 
     useEffect(() => {
@@ -83,6 +83,7 @@ const ConsoleWindow = ({ logs = [], onClearLogs, onShowRuns, isRunning, collapse
                     <div className="console-controls">
                         <button onClick={onClearLogs} style={{ padding: '6px 12px', fontSize: '12px' }}>Clear</button>
                         <button onClick={onShowRuns} style={{ padding: '6px 12px', fontSize: '12px' }}>Past runs</button>
+                        <button onClick={onShowTests} style={{ padding: '6px 12px', fontSize: '12px' }}>Tests</button>
                     </div>
                 </>
             )}

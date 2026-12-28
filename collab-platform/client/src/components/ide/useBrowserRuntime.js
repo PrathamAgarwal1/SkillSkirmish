@@ -210,6 +210,52 @@ export default function useBrowserRuntime({
         run.finish({ exitCode: code });
     }, [plan, runPythonFile, runCppProgram, runInWebContainer, addTerminalLog, requireSupport, record]);
 
+    /* ── Tests ──────────────────────────────────────────────── */
+    // How they went arrives as a recorded run, like in Docker mode (event run-recorded)
+    const runTests = useCallback(async (suite) => {
+        const python3 = suite.runtime === 'python';
+        if (!python3 && !requireSupport()) return { success: false, message: wc.unsupportedReason() };
+        const run = record(terminalRun, { kind: 'tests', label: suite.label, target: suite.id, format: suite.format, root: suite.root });
+        try {
+            if (python3) {
+                setActiveFileProcessId('py');
+                fileProc.current = { kind: 'py' };
+                let partial = '';
+                const off = [
+                    python.on('stream', ({ text }) => {
+                        const lines = (partial + text).split('\n');
+                        partial = lines.pop();
+                        lines.forEach(l => addTerminalLog(l, 'info'));
+                    }),
+                    python.on('status', (t) => addTerminalLog(`… ${t}`, 'info'))
+                ];
+                try {
+                    const files = await python.syncFromServer(projectId);
+                    const { result, taken } = await python.runTests({ files, cwd: suite.root, resultsFile: suite.file, requirements });
+                    if (partial) addTerminalLog(partial, 'info');
+                    if (!result.ok && result.ename !== 'SystemExit') addTerminalLog(result.traceback || result.evalue, 'error');
+                    run.finish({ exitCode: result.ok ? 0 : 1, stopped: ['KeyboardInterrupt', 'Restarted'].includes(result.ename), results: taken });
+                } finally {
+                    off.forEach(fn => fn());
+                    fileProc.current = null;
+                    setActiveFileProcessId(null);
+                }
+            } else {
+                await wc.syncFromServer(projectId);
+                await wc.installDependencies(plan?.install, { env: await env(), onLine: (l) => addTerminalLog(l, 'info') });
+                const file = suite.root ? `${suite.root}/${suite.file}` : suite.file;
+                await wc.takeFile(file); // from a run that was stopped
+                const code = await runInWebContainer(suite.cmd, { cwd: suite.root });
+                run.finish({ exitCode: code, results: await wc.takeFile(file) });
+            }
+            return { success: true };
+        } catch (err) {
+            addTerminalLog(`Error: ${err.message}`, 'error');
+            run.finish({ exitCode: 1 });
+            return { success: false, message: err.message };
+        }
+    }, [projectId, plan, requirements, env, record, runInWebContainer, addTerminalLog, setActiveFileProcessId, requireSupport]);
+
     /* ── Run the whole project (▶ Run) ──────────────────────── */
     const runProjectRef = useRef(null);
     const runProject = useCallback(async (targetId, configOverride) => {
@@ -459,7 +505,7 @@ export default function useBrowserRuntime({
     }, [projectId, refreshFiles]);
 
     return {
-        enabled, supported, runProject, stopProject, runFile, writeInput, stopFile, runCommand, install, sync,
+        enabled, supported, runProject, stopProject, runFile, runTests, writeInput, stopFile, runCommand, install, sync,
         onFileSaved, onFileDeleted, apiTarget, closeApi: () => setApiTarget(null), stlite, figures, clearFigures: () => setFigures([]),
         requirements
     };

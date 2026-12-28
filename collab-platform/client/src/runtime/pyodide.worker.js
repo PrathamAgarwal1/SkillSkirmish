@@ -251,12 +251,23 @@ async function installPackages({ code, requirements }) {
     }
 }
 
-async function run({ id, code, filename, mode, requirements, cwd }) {
+/** Reads a file that the code wrote for us, and removes it. */
+function takeFile(path) {
+    const full = `${PROJECT_DIR}/${path}`;
+    if (!pyodide.FS.analyzePath(full).exists) return '';
+    const text = pyodide.FS.readFile(full, { encoding: 'utf8' });
+    pyodide.FS.unlink(full);
+    return text;
+}
+
+// `packagesFrom`: more code whose imports are needed. `take`: a file to hand over after the run.
+async function run({ id, code, filename, mode, requirements, cwd, packagesFrom = [], take }) {
     try {
+        for (const source of packagesFrom) await installPackages({ code: source }).catch(() => {}); // doesn't parse: running it will tell
         await installPackages({ code, requirements });
         const json = await pyodide.globals.get('_ss_run')(code, filename || '<cell>', mode || 'script', cwd || '');
         const result = JSON.parse(json);
-        post({ type: 'done', id, result, files: mode === 'cell' ? [] : changedFiles() });
+        post({ type: 'done', id, result, files: mode === 'cell' ? [] : changedFiles(), taken: take ? takeFile(take) : undefined });
     } catch (err) {
         post({ type: 'done', id, result: { ok: false, ename: 'Error', evalue: String(err.message || err), traceback: String(err.message || err), figures: [] }, files: [] });
     }

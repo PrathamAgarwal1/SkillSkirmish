@@ -163,6 +163,14 @@ const hasDir = async (wc, path) => {
     try { await wc.fs.readdir(path); return true; } catch { return false; }
 };
 
+/** Reads a file that a command wrote for us, and removes it. */
+export const takeFile = async (path) => {
+    const wc = await boot();
+    const text = await readText(wc, path);
+    await wc.fs.rm(path, { force: true });
+    return text || '';
+};
+
 /** Runs `npm install` in each package folder whose manifest changed since the last install. */
 export const installDependencies = async (steps, { env, onLine } = {}) => {
     const wc = await boot();

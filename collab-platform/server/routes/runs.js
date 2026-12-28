@@ -4,7 +4,9 @@ const router = express.Router();
 const auth = require('../middleware/auth');
 const limits = require('../middleware/limits');
 const Run = require('../models/Run');
+const File = require('../models/File');
 const history = require('../utils/runHistory');
+const { parseResults, FORMATS } = require('../utils/testResults');
 const { isValidId, getProjectAccess, requireProjectAccess } = require('../utils/access');
 
 const text = (value, max) => (typeof value === 'string' ? value.slice(-max) : '');
@@ -22,12 +24,22 @@ router.get('/:runId', auth, async (req, res) => {
 });
 
 router.post('/', auth, limits.run, requireProjectAccess(req => req.body.projectId), async (req, res) => {
-    const { projectId, kind, exitCode, durationMs, stopped } = req.body;
-    if (!['project', 'file'].includes(kind)) return res.status(400).json({ msg: 'Unknown kind of run' });
+    const { projectId, kind, exitCode, durationMs, stopped, format } = req.body;
+    if (!['project', 'file', 'tests'].includes(kind)) return res.status(400).json({ msg: 'Unknown kind of run' });
+
+    let tests;
+    if (kind === 'tests') {
+        if (!FORMATS.includes(format)) return res.status(400).json({ msg: 'Unknown kind of test results' });
+        const files = await File.find({ project: projectId, isFolder: { $ne: true } }).select('path').lean();
+        tests = parseResults(format, typeof req.body.results === 'string' ? req.body.results : '', {
+            files: files.map(f => f.path).filter(Boolean), root: text(req.body.root, 300)
+        });
+    }
     res.status(201).json(await history.record(req.app.get('socketio'), {
         projectId,
         userId: req.user.id,
         kind,
+        tests,
         label: text(req.body.label, 200),
         target: text(req.body.target, 300),
         outcome: stopped ? 'stopped' : number(exitCode) === 0 ? 'ok' : 'failed',

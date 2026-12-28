@@ -13,6 +13,7 @@ import useBrowserRuntime from './useBrowserRuntime';
 import KaggleImportModal from './KaggleImportModal';
 import GoToPanel from './GoToPanel';
 import RunsPanel from './RunsPanel';
+import TestsPanel from './TestsPanel';
 import { socket } from '../../socket'; // Import the global socket instance
 import './IDEStyles.css';
 
@@ -56,6 +57,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     const [showKaggle, setShowKaggle] = useState(false);
     const [goTo, setGoTo] = useState(null);       // null | 'files' | 'text': the search window
     const [runs, setRuns] = useState(null);       // null | { initial }: the window with past runs
+    const [showTests, setShowTests] = useState(false);
     const [reveal, setReveal] = useState(null);   // { path, line, column }: where the editor should jump to
     const activeFileProcessRef = useRef(null);
 
@@ -628,7 +630,24 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     };
 
     /** Runs the same thing as an earlier run (a summary from the run history). */
-    const rerun = (run) => (run.kind === 'file' ? handleRunFile(run.target) : handleRunProject(run.target));
+    const rerun = (run) => {
+        if (run.kind === 'tests') setShowTests(true);
+        else if (run.kind === 'file') handleRunFile(run.target);
+        else handleRunProject(run.target);
+    };
+
+    const handleRunTests = async (suite) => {
+        if (currentFile && isDirty) await handleSaveFile(fileContent);
+        setTerminalLogs([{ message: `$ Running ${suite.label}...`, type: 'info' }]);
+        if (browserMode) return rt.runTests(suite);
+        try {
+            const { data } = await axios.post('/api/execute/run-tests', { projectId, suite: suite.id });
+            if (data.success) setActiveFileProcessId(data.processId);
+            return data;
+        } catch (err) {
+            return { success: false, message: err.response?.data?.message || err.message };
+        }
+    };
 
     const handleStopFile = async () => {
         if (!activeFileProcessId) return;
@@ -973,6 +992,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                             logs={consoleLogs}
                             onClearLogs={handleClearLogs}
                             onShowRuns={() => setRuns({})}
+                            onShowTests={() => setShowTests(true)}
                             isRunning={isProjectRunning}
                             collapsed={panelCollapsed.console}
                             onToggleCollapse={() => togglePanel('console')}
@@ -1016,7 +1036,9 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                 <DeployPanel projectId={projectId} projectName={projectName} runConfig={runConfig} onClose={() => setShowDeploy(false)} />
             )}
 
-            {runs && <RunsPanel projectId={projectId} initial={runs.initial} onRerun={rerun} onClose={() => setRuns(null)} />}
+            {runs && <RunsPanel projectId={projectId} initial={runs.initial} onRerun={rerun} onOpen={openAt} onClose={() => setRuns(null)} />}
+
+            {showTests && <TestsPanel projectId={projectId} onRun={handleRunTests} onOpen={openAt} onClose={() => setShowTests(false)} />}
 
             {goTo && (
                 <GoToPanel projectId={projectId} files={files} mode={goTo} onMode={setGoTo} onOpen={openAt} onClose={() => setGoTo(null)} />

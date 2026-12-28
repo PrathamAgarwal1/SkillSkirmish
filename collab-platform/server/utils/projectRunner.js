@@ -8,16 +8,18 @@ const Project = require('../models/Project');
 const sandbox = require('../sandbox');
 const { detectRunConfig, needsInstall, markInstalled, listFiles } = require('../sandbox/runConfig');
 const { browserPlan } = require('../sandbox/browserPlan');
+const { testPlans } = require('../sandbox/testPlan');
 const { fileCommand, packageCommand } = require('../sandbox/compiled');
 const { reconcileProject } = require('../sandbox/fileSync');
 const { getProjectDir, resolveProjectPath, sanitizeRelPath } = require('./access');
 const { decryptEnv } = require('./secrets');
 const { createQueue } = require('./queue');
 const runHistory = require('./runHistory');
+const { parseResults } = require('./testResults');
 
 const { driver } = sandbox;
 
-// processId -> { projectId, kind: 'run'|'install'|'file'|'cmd', handle, logs, startedAt, userId, target, port }
+// processId -> { projectId, kind: 'run'|'install'|'file'|'tests'|'cmd', handle, logs, startedAt, userId, target, port }
 const processes = new Map();
 // projectId -> { phase, target, previewUrl, startedAt, error }
 const runState = new Map();
@@ -399,6 +401,74 @@ const runFile = async (projectId, rawFilePath, userId, io) => {
 };
 
 /* ---------------------------------------------------------
+   TESTS
+--------------------------------------------------------- */
+/** The project's test suites (sandbox/testPlan.js). */
+const getTestPlans = async (projectId, io) => {
+    const { config, dir } = await loadRunConfig(projectId, io);
+    return testPlans(config, dir, listFiles(dir));
+};
+
+const MAX_RESULTS = 8 * 1024 * 1024;
+
+/**
+ * Takes the results out of the sandbox. Done by a command inside it: if this server opened the file
+ * itself, a project could make it a link to one of the server's own files.
+ */
+const readResults = (projectId, plan) => new Promise((resolve) => {
+    let text = '';
+    driver.exec({
+        projectId,
+        execId: `results-${Date.now()}`,
+        cmd: `head -c ${MAX_RESULTS} ${plan.file}; rm -f ${plan.file}`,
+        cwd: plan.root,
+        onData: (chunk, stream) => { if (stream === 'stdout') text += chunk; },
+        onExit: () => resolve(text)
+    });
+});
+
+/** Runs a test suite in the terminal. How it went arrives as a recorded run (event run-recorded). */
+const runTests = async (projectId, planId, userId, io) => {
+    const id = String(projectId);
+    const out = emitter(io, id);
+    if ([...processes.values()].some(p => p.projectId === id && p.kind === 'tests')) return { success: false, message: 'The tests are already running.' };
+
+    const { project, dir, config } = await loadRunConfig(id, io);
+    const files = listFiles(dir);
+    const plans = testPlans(config, dir, files);
+    const plan = plans.find(p => p.id === planId) || plans[0];
+    if (!plan) return { success: false, message: 'This project has no tests yet.' };
+    const env = await buildEnv(id, project);
+    if (!(await prepareWorkspace(id, io, { config, dir, env }))) {
+        return { success: false, message: 'Dependency install failed — see the console.' };
+    }
+
+    const processId = `tests-${id}-${Date.now()}`;
+    const logs = [];
+    const info = { projectId: id, kind: 'tests', logs, startedAt: Date.now(), userId };
+    const handle = driver.exec({
+        projectId: id,
+        execId: processId,
+        cmd: plan.file ? `rm -f ${plan.file}; ${plan.cmd}` : plan.cmd,
+        cwd: plan.root,
+        env: { ...env, CI: 'true' },
+        onData: (chunk, stream) => {
+            sandbox.touch(id);
+            pushLog(logs, { message: chunk });
+            out.terminal(processId, chunk, stream === 'stderr' ? 'error' : 'info');
+        },
+        onExit: async (code) => {
+            const results = plan.file ? await readResults(id, plan) : logs.map(l => l.message).join('');
+            processes.delete(processId);
+            out.event('file-process-ended', { processId, exitCode: code });
+            recordRun(io, info, code, { kind: 'tests', label: plan.label, target: plan.id, tests: parseResults(plan.format, results, { files, root: plan.root }) });
+        }
+    });
+    processes.set(processId, Object.assign(info, { handle }));
+    return { success: true, processId, message: `Running ${plan.label}...` };
+};
+
+/* ---------------------------------------------------------
    TERMINAL COMMANDS
 --------------------------------------------------------- */
 const executeCommand = async (projectId, command, io, subDir = '', userId) => {
@@ -552,6 +622,8 @@ module.exports = {
     setupProject,
     stopProject,
     runFile,
+    getTestPlans,
+    runTests,
     writeToProcess,
     stopProcess,
     getConsoleOutput,

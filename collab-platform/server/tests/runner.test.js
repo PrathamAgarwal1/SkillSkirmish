@@ -69,6 +69,32 @@ describe('run history', () => {
         assert.equal((await get(crashed.id, stranger)).status, 403);
     });
 
+    test('test results are read inside the sandbox and kept with the run', async (t) => {
+        const commands = [];
+        t.mock.method(driver, 'ensureWorkspace', async () => {});
+        t.mock.method(driver, 'exec', ({ execId, cmd, onData, onExit }) => {
+            commands.push(cmd);
+            if (execId.startsWith('results')) onData('<testsuites><testcase name="adds" time="0.002" classname="test" file="/workspace/sum.test.js"/></testsuites>', 'stdout');
+            else onData('1 passed', 'stdout');
+            setImmediate(onExit, 0);
+            return { write() {}, kill() {} };
+        });
+        const owner = await s.user();
+        const { projectId } = await s.project(owner);
+        const missing = await runner.runTests(projectId, undefined, owner.id, s.io);
+        assert.equal(missing.success, false);
+        await require('../models/File').create({ name: 'sum.test.js', path: 'sum.test.js', project: projectId, content: '' });
+        assert.equal((await runner.runTests(projectId, undefined, owner.id, s.io)).success, true);
+
+        const get = (path) => s.api.get(`/api/runs/${path}`).set('x-auth-token', owner.token);
+        let run;
+        for (let i = 0; i < 100 && !run; i++) { [run] = (await get(`project/${projectId}`)).body; }
+        assert.deepEqual([run.kind, run.passed, run.failed], ['tests', 1, 0]);
+        const { tests } = (await get(run.id)).body;
+        assert.equal(tests[0].file, 'sum.test.js');
+        assert.match(commands.at(-1), /^head -c \d+ \.ss-test-results\.xml; rm -f/);
+    });
+
     test('the browser reports its own runs, and long output is cut', async () => {
         const owner = await s.user();
         const { projectId } = await s.project(owner);
@@ -79,6 +105,9 @@ describe('run history', () => {
         const { output } = (await s.api.get(`/api/runs/${res.body.id}`).set('x-auth-token', owner.token)).body;
         assert.ok(output.length < 33000 && output.endsWith('THE END'));
         assert.equal((await report({ kind: 'anything' })).status, 400);
+        assert.equal((await report({ kind: 'tests', format: 'anything' })).status, 400);
+        const tests = await report({ kind: 'tests', format: 'jest', exitCode: 1, results: JSON.stringify({ testResults: [{ name: 'a', assertionResults: [{ title: 't', status: 'failed' }] }] }) });
+        assert.deepEqual([tests.body.passed, tests.body.failed], [0, 1]);
     });
 });
 

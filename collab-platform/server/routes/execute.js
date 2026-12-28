@@ -41,7 +41,7 @@ const serverSandboxOnly = (req, res, next) => {
     if (sandbox.getMode() !== 'browser') return next();
     res.status(409).json({ success: false, browserMode: true, message: 'Code runs in your browser on this server. Reload the IDE to switch to the in-browser runtime.' });
 };
-for (const route of ['/run-project', '/run-file', '/write-terminal', '/stop-process', '/run-command', '/install-package']) {
+for (const route of ['/run-project', '/run-file', '/run-tests', '/write-terminal', '/stop-process', '/run-command', '/install-package']) {
     router.post(route, serverSandboxOnly);
 }
 
@@ -119,6 +119,17 @@ router.get('/packages/:projectType', auth, (req, res) => {
 // ─── Single files & processes ──────────────────────────────
 router.post('/run-file', auth, limits.run, requireProjectAccess(fromBody), handle(async (req, res) => {
     res.json(await runner.runFile(req.body.projectId, req.body.filePath, req.user.id, io(req)));
+}));
+
+// ─── Tests ──────────────────────────────────────────────────
+router.get('/tests/:projectId', auth, requireProjectAccess(fromParams), handle(async (req, res) => {
+    const plans = await runner.getTestPlans(req.params.projectId, io(req));
+    // In browser mode the IDE runs the tests itself, so it needs the commands too
+    res.json({ suites: sandbox.getMode() === 'browser' ? plans : plans.map(({ id, label }) => ({ id, label })) });
+}));
+
+router.post('/run-tests', auth, limits.run, requireProjectAccess(fromBody), handle(async (req, res) => {
+    res.json(await runner.runTests(req.body.projectId, req.body.suite, req.user.id, io(req)));
 }));
 
 // Processes are addressed by id; only members of the owning project may touch them.

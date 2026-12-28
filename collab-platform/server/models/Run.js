@@ -13,7 +13,7 @@ const RunSchema = new Schema({
     durationMs: { type: Number, default: 0 },
     output: { type: String, default: '' },  // the end of it
     tests: {
-        type: [{ _id: false, name: String, suite: String, file: String, status: String, ms: Number, message: String }],
+        type: [{ _id: false, name: String, suite: String, file: String, line: Number, status: String, ms: Number, message: String }],
         default: undefined
     },
     at: { type: Date, default: Date.now }

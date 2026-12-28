@@ -365,7 +365,7 @@ const TerminalWindow = ({ logs = [], onInput, onClear, isRunning, onCommand, pro
                                     color: getLogColor(log.type)
                                 }}
                             >
-                                {String(log.message || log)}
+                                {String(log.message ?? log)}
                             </div>
                         ))
                     )}

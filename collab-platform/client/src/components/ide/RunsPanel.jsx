@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import { socket } from '../../socket';
+import TestList from './TestList';
 import './RunsPanel.css';
 
 const OUTCOMES = { ok: ['✓', 'Finished'], failed: ['✕', 'Failed'], stopped: ['◼', 'Stopped'] };
@@ -14,7 +15,7 @@ const time = (date) => {
 };
 
 /** What was run in this project, by whom, and how it ended. `initial`: a run to open right away. */
-const RunsPanel = ({ projectId, initial, onRerun, onClose }) => {
+const RunsPanel = ({ projectId, initial, onRerun, onOpen, onClose }) => {
     const [runs, setRuns] = useState(null);
     const [shown, setShown] = useState(null);
     const [error, setError] = useState('');
@@ -53,7 +54,7 @@ const RunsPanel = ({ projectId, initial, onRerun, onClose }) => {
                                 <button aria-current={shown?.id === run.id} onClick={() => open(run.id)}>
                                     <span className={`runs-mark ${run.outcome}`} title={OUTCOMES[run.outcome][1]}>{OUTCOMES[run.outcome][0]}</span>
                                     <b>{run.label || run.kind}</b>
-                                    <small>{time(run.at)} · {duration(run.durationMs)}{run.by ? ` · ${run.by}` : ''}</small>
+                                    <small>{time(run.at)} · {run.kind === 'tests' && run.failed + run.passed > 0 ? `${run.passed} of ${run.passed + run.failed} passed` : duration(run.durationMs)}{run.by ? ` · ${run.by}` : ''}</small>
                                 </button>
                             </li>
                         ))}
@@ -65,6 +66,7 @@ const RunsPanel = ({ projectId, initial, onRerun, onClose }) => {
                                     <span className={`runs-mark ${shown.outcome}`}>{OUTCOMES[shown.outcome][0]}</span> {OUTCOMES[shown.outcome][1]}
                                     {shown.outcome === 'failed' && shown.exitCode !== null ? ` with code ${shown.exitCode}` : ''} after {duration(shown.durationMs)}
                                 </p>
+                                {shown.tests?.length > 0 && <TestList tests={shown.tests} onOpen={(file, line) => { onOpen(file, line); onClose(); }} />}
                                 <pre>{shown.output || 'It printed nothing.'}</pre>
                             </>
                         )}
