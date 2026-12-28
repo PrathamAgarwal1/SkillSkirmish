@@ -8,6 +8,7 @@ import Navbar from './components/layout/Navbar';
 import PrivateRoute from './components/routing/PrivateRoute';
 import AISidebar from './components/AI/AISidebar';
 import ServerStatusBanner from './components/layout/ServerStatusBanner';
+import NotFound from './components/layout/NotFound';
 import PageError from './components/layout/PageError';
 import { Loading } from './components/layout/Friendly';
 import { lazyPage } from './utils/lazyPage';
@@ -135,6 +136,7 @@ const AppContent = () => {
               {/* Room and Project Routes */}
               <Route path="/rooms/:roomId" element={<PrivateRoute><RoomPage /></PrivateRoute>} />
               <Route path="/projects/:projectId" element={<PrivateRoute><IDEPage /></PrivateRoute>} />
+              <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
         </PageError>

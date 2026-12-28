@@ -56,7 +56,7 @@ jobs:
       - name: Use it like two people would
         run: npm run check:deployment -- http://api.localhost
         working-directory: collab-platform/server
-      - run: npm run smoke -- http://api.localhost --client http://localhost
+      - run: npm run smoke -- http://api.localhost --client http://localhost --no-google
         working-directory: collab-platform/server
       - name: Both api servers did some of the work
         run: |

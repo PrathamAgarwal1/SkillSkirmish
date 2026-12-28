@@ -72,7 +72,7 @@ describe('errors', () => {
         t.mock.method(console, 'error', () => {});
         const res = await s.api.get('/api/friends/search?q=someone').set('x-auth-token', me.token).timeout(2000);
         assert.equal(res.status, 500);
-        assert.deepEqual(res.body, { msg: 'Server Error' }); // no details for the visitor
+        assert.deepEqual(res.body, { msg: 'Server Error', requestId: res.headers['x-request-id'] }); // no details for the visitor
     });
 });
 
