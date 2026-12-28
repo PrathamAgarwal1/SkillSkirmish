@@ -19,7 +19,7 @@ const { ensureParentFolders, upsertFile } = require('../utils/projectFiles');
 // Multer config for file/folder uploads (store in temp, then process)
 const upload = multer({
     dest: path.join(process.cwd(), 'temp_uploads'),
-    limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit
+    limits: { fileSize: 15 * 1024 * 1024, files: 100 } // a stored file can be at most 16 MB
 });
 
 const fromBody = (req) => req.body.projectId;

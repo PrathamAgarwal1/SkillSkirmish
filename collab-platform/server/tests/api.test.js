@@ -59,6 +59,24 @@ describe('project files', () => {
     });
 });
 
+describe('request size', () => {
+    const mb = (n) => 'x'.repeat(n * 1024 * 1024);
+
+    test('a big file can be saved by a member', async () => {
+        const owner = await s.user();
+        const { projectId } = await s.project(owner);
+        const res = await s.api.post('/api/files').set('x-auth-token', owner.token).send({ projectId, path: 'data.csv', content: mb(5) });
+        assert.equal(res.status, 200);
+    });
+
+    test('big bodies are refused everywhere else, and from anyone not signed in', async () => {
+        const owner = await s.user();
+        assert.equal((await s.api.put('/api/profile').set('x-auth-token', owner.token).send({ bio: mb(2) })).status, 413);
+        assert.equal((await s.api.post('/api/auth/login').send({ email: mb(2) })).status, 413);
+        assert.equal((await s.api.post('/api/files').send({ content: mb(2) })).status, 401);
+    });
+});
+
 describe('voice channels', () => {
     test('names keep their letters, and the website may rename them', async () => {
         const owner = await s.user();
