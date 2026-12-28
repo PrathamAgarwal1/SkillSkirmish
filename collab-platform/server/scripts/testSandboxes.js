@@ -63,9 +63,9 @@ const fetchText = (port, url) => new Promise((resolve) => {
     }).on('error', () => resolve(null)).on('timeout', function () { this.destroy(); });
 });
 
-/** Waits until check() returns something truthy; fails with `what` after 5 minutes. */
-const until = async (check, what) => {
-    for (const end = Date.now() + 5 * MINUTE; Date.now() < end;) {
+/** Waits until check() returns something truthy; fails with `what` after `ms`. */
+const until = async (check, what, ms = 3 * MINUTE) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
         const value = await check();
         if (value) return value;
         await new Promise(r => setTimeout(r, 300));
@@ -104,7 +104,7 @@ async function runCase(envId, testCase, index) {
         if (testCase.page) {
             await until(async () => { failed(); return (await fetchText(port, testCase.page[0]))?.includes(testCase.page[1]); }, 'the preview should answer');
             await run.handle.kill();
-            await until(async () => (await fetchText(port, testCase.page[0])) === null, 'Stop should end the server');
+            await until(async () => (await fetchText(port, testCase.page[0])) === null, 'Stop should end the server', 15 * 1000);
         } else {
             if (testCase.prompt) {
                 await until(() => { failed(); return output.includes(testCase.prompt); }, `should ask "${testCase.prompt}"`);
