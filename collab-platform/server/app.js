@@ -66,6 +66,7 @@ const createApp = () => {
     app.use('/api/admin', require('./routes/admin'));
     app.use('/api/notifications', require('./routes/notifications'));
     app.use('/api/files', require('./routes/files'));
+    app.use('/api/runs', require('./routes/runs'));
     app.use('/api/execute', liveOnly, require('./routes/execute'));
 
     app.use('/api/deployments', liveOnly, require('./routes/deployments'));

@@ -12,6 +12,7 @@ import ApiTesterWindow from './ApiTesterWindow';
 import useBrowserRuntime from './useBrowserRuntime';
 import KaggleImportModal from './KaggleImportModal';
 import GoToPanel from './GoToPanel';
+import RunsPanel from './RunsPanel';
 import { socket } from '../../socket'; // Import the global socket instance
 import './IDEStyles.css';
 
@@ -54,6 +55,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     const [showDeploy, setShowDeploy] = useState(false);
     const [showKaggle, setShowKaggle] = useState(false);
     const [goTo, setGoTo] = useState(null);       // null | 'files' | 'text': the search window
+    const [runs, setRuns] = useState(null);       // null | { initial }: the window with past runs
     const [reveal, setReveal] = useState(null);   // { path, line, column }: where the editor should jump to
     const activeFileProcessRef = useRef(null);
 
@@ -531,11 +533,11 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     };
 
     // --- Run Whole Project ---
-    const handleRunProject = async () => {
+    const handleRunProject = async (targetId = selectedTarget) => {
         if (browserMode) {
             if (currentFile && isDirty) await handleSaveFile(fileContent);
             setConsoleLogs([]);
-            return rt.runProject(selectedTarget);
+            return rt.runProject(targetId);
         }
         setIsProjectRunning(true);
         setRunPhase('preparing');
@@ -549,7 +551,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         try {
             const response = await axios.post('/api/execute/run-project', {
                 projectId,
-                target: selectedTarget || undefined
+                target: targetId || undefined
             });
 
             if (response.data.success) {
@@ -587,13 +589,13 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     };
 
     // --- Run Single File ---
-    const handleRunFile = async () => {
-        if (!currentFile || !currentFile.path) {
+    const handleRunFile = async (filePath = currentFile?.path) => {
+        if (!filePath) {
             addTerminalLog('Please select a file to run first.', 'warning');
             return;
         }
 
-        const ext = currentFile.path.split('.').pop();
+        const ext = filePath.split('.').pop();
         if (!RUNNABLE_EXTS.includes(ext)) {
             addTerminalLog(`Only ${RUNNABLE_EXTS.map(e => '.' + e).join(', ')} files can be run directly — use ▶ Run for web apps.`, 'warning');
             return;
@@ -603,14 +605,14 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         if (isDirty) await handleSaveFile(fileContent);
 
         // Clear terminal logs and show running indicator
-        setTerminalLogs([{ message: `$ Running ${currentFile.path}...`, type: 'info' }]);
-        addLog(`▶ Running file: ${currentFile.path}`, 'info');
-        if (browserMode) return rt.runFile(currentFile.path);
+        setTerminalLogs([{ message: `$ Running ${filePath}...`, type: 'info' }]);
+        addLog(`▶ Running file: ${filePath}`, 'info');
+        if (browserMode) return rt.runFile(filePath);
 
         try {
             const response = await axios.post('/api/execute/run-file', {
                 projectId,
-                filePath: currentFile.path,
+                filePath: filePath,
                 roomId
             });
 
@@ -624,6 +626,9 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
             addTerminalLog(`Error launching file: ${err.message}`, 'error');
         }
     };
+
+    /** Runs the same thing as an earlier run (a summary from the run history). */
+    const rerun = (run) => (run.kind === 'file' ? handleRunFile(run.target) : handleRunProject(run.target));
 
     const handleStopFile = async () => {
         if (!activeFileProcessId) return;
@@ -808,7 +813,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                                 {targets.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
                             </select>
                         )}
-                        <button onClick={handleRunProject} disabled={isProjectRunning || (runConfig && targets.length === 0)} title={browserMode ? 'Run the project in your browser' : 'Run the project in its sandbox'}>
+                        <button onClick={() => handleRunProject()} disabled={isProjectRunning || (runConfig && targets.length === 0)} title={browserMode ? 'Run the project in your browser' : 'Run the project in its sandbox'}>
                             ▶ Run
                         </button>
                         <button onClick={handleStopProject} disabled={!isProjectRunning} style={{ background: 'var(--gh-c74c3c)' }} title="Stop project">
@@ -828,7 +833,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
 
                     {/* Run File Control */}
                     <button
-                        onClick={handleRunFile}
+                        onClick={() => handleRunFile()}
                         disabled={!currentFile || (currentFile.path && !RUNNABLE_EXTS.includes(currentFile.path.split('.').pop())) || !!activeFileProcessId}
                         style={{
                             background: activeFileProcessId ? 'var(--gh-3c3c3c)' : 'var(--gh-d7ba7d)',
@@ -967,6 +972,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                         <ConsoleWindow
                             logs={consoleLogs}
                             onClearLogs={handleClearLogs}
+                            onShowRuns={() => setRuns({})}
                             isRunning={isProjectRunning}
                             collapsed={panelCollapsed.console}
                             onToggleCollapse={() => togglePanel('console')}
@@ -1009,6 +1015,8 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
             {showDeploy && (
                 <DeployPanel projectId={projectId} projectName={projectName} runConfig={runConfig} onClose={() => setShowDeploy(false)} />
             )}
+
+            {runs && <RunsPanel projectId={projectId} initial={runs.initial} onRerun={rerun} onClose={() => setRuns(null)} />}
 
             {goTo && (
                 <GoToPanel projectId={projectId} files={files} mode={goTo} onMode={setGoTo} onOpen={openAt} onClose={() => setGoTo(null)} />

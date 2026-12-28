@@ -33,6 +33,55 @@ const newProject = async () => {
 };
 const until = async (check) => { for (let i = 0; i < 200 && !check(); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(check()); };
 
+describe('run history', () => {
+    test('a finished run is kept with its output, and shown only to members', async (t) => {
+        const { open } = pretendDriver(t);
+        let end;
+        t.mock.method(driver, 'exec', ({ execId, onData, onExit }) => {
+            if (execId !== 'run') { setImmediate(onExit, 0); return {}; }
+            onData('starting\nTypeError: x is not a function\n', 'stderr');
+            end = onExit;
+            return { write() {}, kill: async () => onExit(137) };
+        });
+        const [owner, stranger] = [await s.user(), await s.user()];
+        const { projectId } = await s.project(owner);
+        await require('../models/File').create({ name: 'index.js', path: 'index.js', project: projectId, content: 'x()' });
+        const get = (path, user = owner) => s.api.get(`/api/runs/${path}`).set('x-auth-token', user.token);
+
+        const start = async () => {
+            const running = runner.runProject(projectId, { io: s.io, userId: owner.id });
+            await until(() => open.length > 0);
+            open.pop()();
+            assert.equal((await running).success, true);
+        };
+        await start();
+        end(1);
+        await until(() => !runner.isProjectRunning(projectId));
+        await start();
+        await runner.stopProject(projectId, s.io);
+
+        const Run = require('../models/Run');
+        for (let i = 0; i < 100 && await Run.countDocuments({ project: projectId }) < 2; i++) await new Promise(r => setTimeout(r, 10));
+        const [stopped, crashed] = (await get(`project/${projectId}`)).body;
+        assert.deepEqual([stopped.outcome, crashed.outcome, crashed.exitCode, crashed.by], ['stopped', 'failed', 1, owner.username]);
+        assert.equal(crashed.output, undefined); // only when asked for
+        assert.match((await get(crashed.id)).body.output, /TypeError/);
+        assert.equal((await get(crashed.id, stranger)).status, 403);
+    });
+
+    test('the browser reports its own runs, and long output is cut', async () => {
+        const owner = await s.user();
+        const { projectId } = await s.project(owner);
+        const report = (body) => s.api.post('/api/runs').set('x-auth-token', owner.token).send({ projectId, ...body });
+        const res = await report({ kind: 'file', label: 'main.py', target: 'main.py', exitCode: 1, durationMs: 40, output: `${'x'.repeat(50000)}THE END` });
+        assert.equal(res.status, 201);
+        assert.equal(res.body.outcome, 'failed');
+        const { output } = (await s.api.get(`/api/runs/${res.body.id}`).set('x-auth-token', owner.token)).body;
+        assert.ok(output.length < 33000 && output.endsWith('THE END'));
+        assert.equal((await report({ kind: 'anything' })).status, 400);
+    });
+});
+
 describe('starting projects', () => {
     test('two people pressing Run together start it once', async (t) => {
         const { log, open } = pretendDriver(t);

@@ -13,6 +13,7 @@ const { reconcileProject } = require('../sandbox/fileSync');
 const { getProjectDir, resolveProjectPath, sanitizeRelPath } = require('./access');
 const { decryptEnv } = require('./secrets');
 const { createQueue } = require('./queue');
+const runHistory = require('./runHistory');
 
 const { driver } = sandbox;
 
@@ -47,6 +48,20 @@ const setState = (io, projectId, patch) => {
     emitter(io, id).event('project-status', next);
     return next;
 };
+
+// How a process ends when it is stopped from outside, which is what the Stop button does
+const STOPPED = [137, 143, null];
+
+/** Keeps how a run ended. */
+const recordRun = (io, info, code, run) => runHistory.record(io, {
+    projectId: info.projectId,
+    userId: info.userId,
+    outcome: code === 0 ? 'ok' : STOPPED.includes(code) ? 'stopped' : 'failed',
+    exitCode: Number.isFinite(code) ? code : null,
+    durationMs: Date.now() - info.startedAt,
+    output: info.logs.map(l => l.message).join(info.kind === 'run' ? '\n' : ''),
+    ...run
+}).catch(err => console.error('[runs]', err.message));
 
 /** Environment every sandbox process gets: the app port + the project's own env vars. Never server secrets. */
 const buildEnv = async (projectId, project) => {
@@ -204,6 +219,7 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
 
         const processId = `run-${id}`;
         const logs = [];
+        const info = { projectId: id, kind: 'run', logs, startedAt: Date.now(), userId, target: target.id };
         const handle = driver.exec({
             projectId: id,
             execId: 'run',
@@ -221,6 +237,7 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
                 }
             },
             onExit: (code) => {
+                recordRun(io, info, code, { kind: 'project', label: target.label, target: target.id });
                 processes.delete(processId);
                 sandbox.revokePreviewToken(id);
                 out.console(code === 0 || code === 137 ? '⏹ Process stopped' : `Process exited with code ${code}`, code === 0 || code === 137 ? 'info' : 'error');
@@ -229,7 +246,7 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
             }
         });
 
-        processes.set(processId, { projectId: id, kind: 'run', handle, logs, startedAt: Date.now(), userId, target: target.id });
+        processes.set(processId, Object.assign(info, { handle }));
         setState(io, id, { phase: 'starting', target: target.id, previewUrl });
 
         if (target.preview) {
@@ -356,6 +373,7 @@ const runFile = async (projectId, rawFilePath, userId, io) => {
 
         const processId = `file-${id}-${Date.now()}`;
         const logs = [];
+        const info = { projectId: id, kind: 'file', logs, startedAt: Date.now(), userId };
         const handle = driver.exec({
             projectId: id,
             execId: processId,
@@ -366,12 +384,13 @@ const runFile = async (projectId, rawFilePath, userId, io) => {
                 out.terminal(processId, chunk, stream === 'stderr' ? 'error' : 'info');
             },
             onExit: (code) => {
+                recordRun(io, info, code, { kind: 'file', label: filePath, target: filePath });
                 processes.delete(processId);
                 out.terminal(processId, `\nProcess exited with code ${code}`, code === 0 ? 'success' : 'error');
                 out.event('file-process-ended', { processId, exitCode: code });
             }
         });
-        processes.set(processId, { projectId: id, kind: 'file', handle, logs, startedAt: Date.now(), userId });
+        processes.set(processId, Object.assign(info, { handle }));
         return { success: true, processId, message: `Running ${filePath}...` };
     } catch (err) {
         console.error('Run file error:', err);
