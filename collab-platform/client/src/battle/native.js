@@ -214,9 +214,11 @@ export const STDCPP_HEADER = ['algorithm', 'array', 'bitset', 'cassert', 'cctype
 
 /**
  * Runs a compiled WASI (preview1) program once, synchronously: `stdin` bytes in, stdout/stderr out.
+ * For interactive programs, `onOutput(fd, bytes)` gets output as it is written, and `moreInput()` is called
+ * when the program wants more input than it was given: it returns bytes, or null for end of input.
  * Self-contained on purpose: the code runner injects it into its worker with toString().
  */
-export function runWasi(module, stdin, { maxOutput = 1 << 20 } = {}) {
+export function runWasi(module, stdin, { maxOutput = 1 << 20, onOutput = null, moreInput = null } = {}) {
     const ENOSYS = 52;
     const EBADF = 8;
     let memory = null;
@@ -239,7 +241,9 @@ export function runWasi(module, stdin, { maxOutput = 1 << 20 } = {}) {
                 const ptr = v.getUint32(iovs + i * 8, true);
                 const size = v.getUint32(iovs + i * 8 + 4, true);
                 if ((fd === 1 || fd === 2) && total < maxOutput) {
-                    (fd === 1 ? out : err).push(bytes().slice(ptr, ptr + size));
+                    const chunk = bytes().slice(ptr, ptr + size);
+                    if (onOutput) onOutput(fd, chunk);
+                    else (fd === 1 ? out : err).push(chunk);
                     total += size;
                 }
                 n += size;
@@ -249,6 +253,10 @@ export function runWasi(module, stdin, { maxOutput = 1 << 20 } = {}) {
         },
         fd_read(fd, iovs, len, read) {
             if (fd !== 0) return EBADF;
+            if (pos >= stdin.length && moreInput) {
+                const next = moreInput();
+                if (next) { stdin = next; pos = 0; } else moreInput = null; // end of input stays the end
+            }
             const v = view();
             let n = 0;
             for (let i = 0; i < len; i++) {

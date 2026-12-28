@@ -14,7 +14,7 @@ import KaggleImportModal from './KaggleImportModal';
 import { socket } from '../../socket'; // Import the global socket instance
 import './IDEStyles.css';
 
-const RUNNABLE_EXTS = ['js', 'mjs', 'cjs', 'ts', 'py', 'sh'];
+const RUNNABLE_EXTS = ['js', 'mjs', 'cjs', 'ts', 'py', 'sh', 'go', 'rs', 'java', 'c', 'cpp', 'cc', 'cxx'];
 
 const WindowManager = ({ projectId, projectType = 'React App', projectName, roomId, user }) => {
     const [currentFile, setCurrentFile] = useState(null);
@@ -195,6 +195,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         const handleProjectStopped = ({ projectId: pid, exitCode }) => {
             if (pid === projectId) {
                 setIsProjectRunning(false);
+                setActiveFileProcessId(id => (id === `run-${projectId}` ? null : id));
                 addLog(`Project process exited with code ${exitCode}`, exitCode === 0 ? 'success' : 'error');
             }
         };
@@ -540,6 +541,9 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                     // The browser view shows a "starting…" page until the app answers
                     setPreviewUrl(url);
                     setShowBrowserWindow(true);
+                } else {
+                    // A terminal program: what's typed in the terminal goes to it
+                    setActiveFileProcessId(response.data.processId);
                 }
             } else {
                 addLog(`❌ Failed to start: ${response.data.message}`, 'error');
