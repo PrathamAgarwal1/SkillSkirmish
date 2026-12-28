@@ -91,3 +91,21 @@ describe('health checks', () => {
         assert.equal((await s.api.get('/api/health/ready')).status, 200);
     });
 });
+
+describe('scheduled jobs', () => {
+    const { acquire, runEvery } = require('../utils/lease');
+
+    test('ten servers at once: one does the job', async () => {
+        let runs = 0;
+        const results = await Promise.all(Array.from({ length: 10 }, () => runEvery('job', 60000, async () => { runs++; })));
+        assert.equal(runs, 1);
+        assert.equal(results.filter(Boolean).length, 1);
+    });
+
+    test('the next run is possible once the time is up, also after a crash', async () => {
+        const now = Date.now();
+        assert.equal(await acquire('other', 1000, now), true);
+        assert.equal(await acquire('other', 1000, now + 999), false);
+        assert.equal(await acquire('other', 1000, now + 1000), true);
+    });
+});

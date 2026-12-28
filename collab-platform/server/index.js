@@ -9,6 +9,7 @@ const { createRealtime } = require('./realtime');
 const mediasoupManager = require('./mediasoup/mediasoupManager');
 const { runSkillDecay } = require('./workers/skillDecay');
 const { connect } = require('./utils/database');
+const { runEvery } = require('./utils/lease');
 
 const app = createApp();
 const server = http.createServer(app);
@@ -74,12 +75,11 @@ const PORT = process.env.PORT || 5000;
     server.listen(PORT, '0.0.0.0', () => {
         console.log(`Server started on port ${PORT}`);
 
-        // Skill decay check: once after 30s (wait for DB), then daily.
-        // The worker itself only decays a skill once per week of inactivity.
-        const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
-        const runDecay = () => runSkillDecay().catch(e => console.error('[SkillDecay] Run failed:', e.message));
-        setTimeout(runDecay, 30000);
-        setInterval(runDecay, TWENTY_FOUR_HOURS);
-        console.log('[SkillDecay] Scheduled: checks every 24 hours');
+        // Skills nobody practises lose points, at most once a week each. Every server looks once an
+        // hour whether the daily check is due, and one of them does it.
+        const HOUR = 60 * 60 * 1000;
+        const decay = () => runEvery('skill-decay', 24 * HOUR, runSkillDecay).catch(e => console.error('[SkillDecay] Run failed:', e.message));
+        setTimeout(decay, 30000);
+        setInterval(decay, HOUR);
     });
 })();
