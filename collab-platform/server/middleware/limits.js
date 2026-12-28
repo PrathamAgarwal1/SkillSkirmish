@@ -39,7 +39,10 @@ const register = limit({
 });
 
 // A flood of any kind of request, before any work is done
-const everything = limit({ name: 'all', max: 1500, key: byIp, message: 'Too many requests. Please slow down.' });
+const everything = limit({
+    name: 'all', max: Number(process.env.MAX_REQUESTS_PER_MINUTE) || 1500, key: byIp,
+    message: 'Too many requests. Please slow down.'
+});
 
 // Work that costs CPU, disk or bandwidth
 const run = limit({ name: 'run', max: 40, message: 'You are starting programs very quickly. Please wait a moment.' });
