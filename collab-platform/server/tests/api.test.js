@@ -126,6 +126,35 @@ describe('answers stay small', () => {
     });
 });
 
+describe('database', () => {
+    const id = '0123456789abcdef01234567';
+    const queries = {
+        'notifications of a user': () => require('../models/Notification').find({ user: id }).sort({ date: -1 }).limit(100),
+        'an invite to a room': () => require('../models/Notification').find({ user: id, type: 'invite', relatedId: id }),
+        'my rooms': () => require('../models/Room').find({ $or: [{ owner: id }, { members: id }] }).sort({ updatedAt: -1 }),
+        'projects of a room': () => require('../models/Project').find({ room: id }).sort({ updatedAt: -1 }),
+        'files of a project': () => require('../models/File').find({ project: id }).sort({ path: 1 }),
+        'messages of a room': () => require('../models/Message').find({ room: id, parent: null }).sort({ createdAt: -1 }).limit(50)
+    };
+    for (const [name, query] of Object.entries(queries)) {
+        test(`${name}: found and sorted with an index`, async () => {
+            await query().model.init(); // the indexes exist
+            const plan = JSON.stringify((await query().explain('queryPlanner')).queryPlanner.winningPlan);
+            assert.match(plan, /IXSCAN/);
+            assert.doesNotMatch(plan, /COLLSCAN|"SORT"/); // no reading everything, no sorting in memory
+        });
+    }
+
+    test('a new project tells every other member of the room once', async () => {
+        const [owner, ...members] = await Promise.all([1, 2, 3].map(() => s.user()));
+        const { roomId } = await s.project(owner, members);
+        const res = await s.api.post('/api/projects').set('x-auth-token', owner.token).send({ name: 'Together', roomId, projectType: 'Python Script' });
+        assert.ok(res.status < 300, res.text);
+        const told = await require('../models/Notification').find({ message: /created project "Together"/ }).lean();
+        assert.deepEqual(told.map(n => String(n.user)).sort(), members.map(m => String(m.id)).sort());
+    });
+});
+
 describe('project secrets', () => {
     test('are listed by name only, and never sent along with the project', async () => {
         const owner = await s.user();

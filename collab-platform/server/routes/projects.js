@@ -118,21 +118,11 @@ router.post('/', [auth, checkRoomAccess], async (req, res) => {
         const sender = await User.findById(req.user.id).select('username');
         const io = req.app.get('socketio');
 
-        // Notify other members
-        if (room.members && room.members.length > 0) {
-            for (const memberId of room.members) {
-                if (memberId.toString() !== req.user.id) {
-                    const message = `${sender.username} created project "${project.name}" in "${room.name}"`;
-
-                    // Save Notification
-                    const notification = new Notification({ user: memberId, message, type: 'info' });
-                    await notification.save();
-
-                    // Send Socket Event
-                    emitToUser(io, memberId, 'new-notification', notification);
-                }
-            }
-        }
+        // Notify other members: one write for all of them
+        const message = `${sender.username} created project "${project.name}" in "${room.name}"`;
+        const others = room.members.filter(id => !id.equals(req.user.id));
+        const notifications = await Notification.insertMany(others.map(user => ({ user, message, type: 'info' })));
+        for (const n of notifications) emitToUser(io, n.user, 'new-notification', n);
 
         // Notify room for real-time update
         io.to(roomId).emit('room-update');

@@ -51,5 +51,8 @@ const ProjectSchema = new Schema({
     toJSON: { transform: (_doc, json) => { delete json.envVars; return json; } }
 });
 
+// A room's projects, newest first
+ProjectSchema.index({ room: 1, updatedAt: -1 });
+
 module.exports = mongoose.model('Project', ProjectSchema);
 module.exports.PROJECT_TYPES = PROJECT_TYPES;

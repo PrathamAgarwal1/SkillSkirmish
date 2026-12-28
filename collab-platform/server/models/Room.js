@@ -66,4 +66,8 @@ const RoomSchema = new Schema({
     voiceChannels: [VoiceChannelSchema]
 }, { timestamps: true });
 
+// "My rooms" looks for both, on every visit to the dashboard
+RoomSchema.index({ owner: 1, updatedAt: -1 });
+RoomSchema.index({ members: 1, updatedAt: -1 });
+
 module.exports = mongoose.model('Room', RoomSchema);
