@@ -697,6 +697,189 @@ npx eas-cli build -p android --profile preview
 `)
 ];
 
+// ── Compiled languages ──────────────────────────────────────
+const goApi = [
+    file('go.mod', 'module skillskirmish-api\n\ngo 1.22\n'),
+    file('main.go', `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"sync"
+)
+
+type Todo struct {
+	ID   int    \`json:"id"\`
+	Text string \`json:"text"\`
+}
+
+// Every request runs in its own goroutine, so shared data needs a lock
+var (
+	mu    sync.Mutex
+	todos = []Todo{{ID: 1, Text: "Learn Go"}}
+)
+
+func sendJSON(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(data)
+}
+
+func home(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, "<h1>Go API is running</h1><p>Try <a href='/api/todos'>/api/todos</a></p>")
+}
+
+func listTodos(w http.ResponseWriter, r *http.Request) {
+	mu.Lock()
+	defer mu.Unlock()
+	sendJSON(w, http.StatusOK, todos)
+}
+
+func addTodo(w http.ResponseWriter, r *http.Request) {
+	var body struct{ Text string }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Text == "" {
+		sendJSON(w, http.StatusBadRequest, map[string]string{"error": "text is required"})
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	todo := Todo{ID: len(todos) + 1, Text: body.Text}
+	todos = append(todos, todo)
+	sendJSON(w, http.StatusCreated, todo)
+}
+
+func main() {
+	http.HandleFunc("GET /{$}", home)
+	http.HandleFunc("GET /api/todos", listTodos)
+	http.HandleFunc("POST /api/todos", addTodo)
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "3000"
+	}
+	log.Println("Listening on port", port)
+	log.Fatal(http.ListenAndServe(":"+port, nil))
+}
+`)
+];
+
+const rustProgram = [
+    file('Cargo.toml', `[package]
+name = "skillskirmish-app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+`),
+    file('src/main.rs', `mod stats;
+
+fn main() {
+    let numbers = [4.0, 8.0, 15.0, 16.0, 23.0, 42.0];
+
+    match stats::mean(&numbers) {
+        Some(mean) => println!("The average of {numbers:?} is {mean}"),
+        None => println!("No numbers"),
+    }
+}
+`),
+    file('src/stats.rs', `/// The average, or None for an empty list.
+pub fn mean(numbers: &[f64]) -> Option<f64> {
+    if numbers.is_empty() {
+        return None;
+    }
+    Some(numbers.iter().sum::<f64>() / numbers.len() as f64)
+}
+
+// Run these with \`cargo test\` in the terminal
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn averages_numbers() {
+        assert_eq!(mean(&[1.0, 2.0, 3.0]), Some(2.0));
+    }
+
+    #[test]
+    fn empty_list_has_no_average() {
+        assert_eq!(mean(&[]), None);
+    }
+}
+`)
+];
+
+const cppProgram = [
+    file('main.cpp', `#include <iostream>
+#include <string>
+#include "greeting.h"
+
+int main() {
+    std::string name;
+    std::cout << "What's your name? ";
+    std::getline(std::cin, name);
+
+    std::cout << greeting(name) << "\\n";
+    return 0;
+}
+`),
+    file('greeting.h', `#pragma once
+#include <string>
+
+std::string greeting(const std::string& name);
+`),
+    file('greeting.cpp', `#include "greeting.h"
+
+std::string greeting(const std::string& name) {
+    if (name.empty()) return "Hello, stranger!";
+    return "Hello, " + name + "! Your name has " + std::to_string(name.size()) + " letters.";
+}
+`)
+];
+
+const javaProgram = [
+    file('src/app/Main.java', `package app;
+
+public class Main {
+    public static void main(String[] args) {
+        Account account = new Account("Asha");
+        account.deposit(500);
+        account.withdraw(120);
+        System.out.println(account);
+    }
+}
+`),
+    file('src/app/Account.java', `package app;
+
+public class Account {
+    private final String owner;
+    private int balance;
+
+    public Account(String owner) {
+        this.owner = owner;
+    }
+
+    public void deposit(int amount) {
+        if (amount <= 0) throw new IllegalArgumentException("Deposit must be positive");
+        balance += amount;
+    }
+
+    public void withdraw(int amount) {
+        if (amount > balance) throw new IllegalStateException("Not enough money");
+        balance -= amount;
+    }
+
+    @Override
+    public String toString() {
+        return owner + " has " + balance;
+    }
+}
+`)
+];
+
 const TEMPLATES = {
     'React App': reactApp,
     'MERN Stack': mernStack,
@@ -707,7 +890,11 @@ const TEMPLATES = {
     'Python API (FastAPI)': fastApi,
     'Python Script': pythonScript,
     'Machine Learning (Jupyter)': machineLearning,
-    'Android (Expo)': expoApp
+    'Android (Expo)': expoApp,
+    'Go API': goApi,
+    'Rust Program': rustProgram,
+    'C++ Program': cppProgram,
+    'Java Program': javaProgram
 };
 
 module.exports = { TEMPLATES };

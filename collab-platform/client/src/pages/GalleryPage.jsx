@@ -7,7 +7,8 @@ import './Gallery.css';
 const TYPE_ICONS = {
     'React App': '⚛️', 'MERN Stack': '🍃', 'Next.js': '▲', 'Node.js API': '🟢', 'Express + EJS': '🚂',
     'Vanilla Web': '🌐', 'Python API (FastAPI)': '⚡', 'Python Script': '🐍',
-    'Machine Learning (Jupyter)': '🧠', 'Android (Expo)': '📱'
+    'Machine Learning (Jupyter)': '🧠', 'Android (Expo)': '📱',
+    'Go API': '🐹', 'Rust Program': '🦀', 'C++ Program': '⚙️', 'Java Program': '☕'
 };
 const SORTS = [['popular', '🔥 Popular'], ['new', '🆕 New'], ['liked', '❤ Most liked']];
 

@@ -13,6 +13,7 @@ const SiteFile = require('../models/SiteFile');
 const Project = require('../models/Project');
 const sandbox = require('../sandbox');
 const { detectRunConfig, IGNORED_DIRS } = require('../sandbox/runConfig');
+const { isBuildOutput, COMPILED_ENVS } = require('../sandbox/compiled');
 const { reconcileProject } = require('../sandbox/fileSync');
 const { getProjectDir, sanitizeRelPath } = require('../utils/access');
 const { decryptEnv } = require('../utils/secrets');
@@ -93,7 +94,7 @@ const snapshot = (src, dest) => {
         recursive: true,
         filter: (from) => {
             const base = path.basename(from);
-            return !(IGNORED_DIRS.has(base) || base.startsWith('.ss-') || base === '.ss');
+            return !(IGNORED_DIRS.has(base) || base.startsWith('.ss-') || base === '.ss' || isBuildOutput(path.dirname(from), base));
         }
     });
 };
@@ -215,6 +216,8 @@ async function runBuild({ projectId, project, dep, number, runConfig, plan, proj
             });
             if (code !== 0) throw new Error(`Build failed (exit ${code})`);
             emitLog('✅ Build finished');
+            // The program is built: the downloaded packages and compiler caches aren't needed to run it
+            if (COMPILED_ENVS.has(runConfig.env)) fs.rm(path.join(appDir, '.cache'), { recursive: true, force: true }, () => {});
         }
 
         if (plan.kind === 'static') {

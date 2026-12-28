@@ -9,6 +9,7 @@ const path = require('path');
 const File = require('../models/File');
 const { getProjectDir, resolveProjectPath } = require('../utils/access');
 const { IGNORED_DIRS } = require('./runConfig');
+const { isBuildOutput } = require('./compiled');
 
 const MAX_IMPORT_FILES = 500;
 const MAX_IMPORT_BYTES = 512 * 1024;
@@ -25,7 +26,7 @@ const listDiskFiles = (root) => {
             if (out.length >= 20000) return;
             const r = rel ? `${rel}/${e.name}` : e.name;
             if (e.isDirectory()) {
-                if (!IGNORED_DIRS.has(e.name) && !e.name.startsWith('.ss')) walk(path.join(dir, e.name), r);
+                if (!IGNORED_DIRS.has(e.name) && !e.name.startsWith('.ss') && !isBuildOutput(dir, e.name)) walk(path.join(dir, e.name), r);
             } else if (e.isFile() && !e.name.startsWith('.ss-')) {
                 out.push(r);
             }

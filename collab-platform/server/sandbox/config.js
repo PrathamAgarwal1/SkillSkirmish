@@ -25,6 +25,30 @@ const ENVIRONMENTS = {
         label: 'Python ML (Jupyter · pandas · scikit-learn · PyTorch · Kaggle)',
         image: 'skillskirmish/env-ml:1',
         dockerfile: 'ml'
+    },
+    go: {
+        id: 'go',
+        label: 'Go 1.26',
+        image: 'skillskirmish/env-go:1',
+        dockerfile: 'go'
+    },
+    rust: {
+        id: 'rust',
+        label: 'Rust (stable)',
+        image: 'skillskirmish/env-rust:1',
+        dockerfile: 'rust'
+    },
+    cpp: {
+        id: 'cpp',
+        label: 'C/C++ (GCC 14 · CMake)',
+        image: 'skillskirmish/env-cpp:1',
+        dockerfile: 'cpp'
+    },
+    java: {
+        id: 'java',
+        label: 'Java 21 (Maven · Gradle)',
+        image: 'skillskirmish/env-java:1',
+        dockerfile: 'java'
     }
 };
 

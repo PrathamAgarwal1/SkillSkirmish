@@ -8,6 +8,7 @@ const Project = require('../models/Project');
 const sandbox = require('../sandbox');
 const { detectRunConfig, needsInstall, markInstalled, listFiles } = require('../sandbox/runConfig');
 const { browserPlan } = require('../sandbox/browserPlan');
+const { fileCommand, packageCommand } = require('../sandbox/compiled');
 const { reconcileProject } = require('../sandbox/fileSync');
 const { getProjectDir, resolveProjectPath, sanitizeRelPath } = require('./access');
 const { decryptEnv } = require('./secrets');
@@ -184,6 +185,7 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
         const previewUrl = target.preview ? sandbox.config.previewUrl(sandbox.issuePreviewToken(id)) : null;
         const cmd = withPort(target.cmd, id);
         out.console(`🚀 ${target.label}: ${cmd}`, 'info');
+        if (target.note) out.console(`⚠️ ${target.note}`, 'warning');
 
         const processId = `run-${id}`;
         const logs = [];
@@ -288,6 +290,13 @@ const summarizeConfig = (config) => ({
     deploy: { kind: config.deploy.kind, reason: config.deploy.reason || null }
 });
 
+const BROWSER_ENV_LABELS = {
+    node: () => 'Node.js in your browser (WebContainer)',
+    python: () => 'Python in your browser (Pyodide)',
+    cpp: () => 'C/C++ in your browser (Clang)',
+    none: (config) => `${sandbox.config.ENVIRONMENTS[config.env].label.split(' (')[0]}: needs a server with Docker`
+};
+
 /** How this project will run & deploy (for the IDE toolbar and the deploy panel). */
 const getRunConfig = async (projectId, io) => {
     const { config, dir } = await loadRunConfig(projectId, io);
@@ -299,7 +308,7 @@ const getRunConfig = async (projectId, io) => {
         mode: 'browser',
         label: config.label,
         env: config.env,
-        envLabel: plan.runtime === 'python' ? 'Python in your browser (Pyodide)' : 'Node.js in your browser (WebContainer)',
+        envLabel: BROWSER_ENV_LABELS[plan.runtime](config),
         targets: plan.targets,
         deploy: plan.deploy,
         plan
@@ -309,13 +318,6 @@ const getRunConfig = async (projectId, io) => {
 /* ---------------------------------------------------------
    RUN A SINGLE FILE
 --------------------------------------------------------- */
-const FILE_RUNNERS = {
-    '.js': (f) => `node ${f}`, '.mjs': (f) => `node ${f}`, '.cjs': (f) => `node ${f}`,
-    '.ts': (f) => `npx --yes tsx ${f}`,
-    '.py': (f) => `python3 ${f}`,
-    '.sh': (f) => `sh ${f}`
-};
-
 const runFile = async (projectId, rawFilePath, userId, io) => {
     const id = String(projectId);
     const out = emitter(io, id);
@@ -324,28 +326,20 @@ const runFile = async (projectId, rawFilePath, userId, io) => {
         if (!filePath) return { success: false, message: 'Invalid file path' };
         resolveProjectPath(id, filePath);
 
-        const ext = path.extname(filePath).toLowerCase();
-        const runner = FILE_RUNNERS[ext];
-        if (!runner) {
-            return { success: false, message: `Can't run ${ext || 'this'} files directly — use ▶ Run Project for web apps.` };
-        }
-
         const { project, dir, config } = await loadRunConfig(id, io);
-        if (ext === '.js' && config.env !== 'node') {
-            return { success: false, message: 'This project uses a Python environment — JavaScript files cannot run here.' };
-        }
+        const { cmd, error } = fileCommand(filePath, config.env, sandbox.config.ENVIRONMENTS[config.env].label);
+        if (error) return { success: false, message: error };
         const env = await buildEnv(id, project);
         if (!(await prepareWorkspace(id, io, { config, dir, env }))) {
             return { success: false, message: 'Dependency install failed — see the console.' };
         }
 
         const processId = `file-${id}-${Date.now()}`;
-        const quoted = `'${filePath.replace(/'/g, `'\\''`)}'`;
         const logs = [];
         const handle = driver.exec({
             projectId: id,
             execId: processId,
-            cmd: runner(quoted),
+            cmd,
             env,
             onData: (chunk, stream) => {
                 pushLog(logs, { message: chunk, type: stream === 'stderr' ? 'error' : 'info', timestamp: Date.now() });
@@ -449,22 +443,25 @@ const stopProcess = async (processId) => {
     return { success: true, message: 'Process stopped' };
 };
 
-/** Installs one package inside the sandbox (npm or pip depending on the environment). */
+/** Installs one package inside the sandbox (npm, pip, go get or cargo add, depending on the environment). */
 const installPackage = async (projectId, packageName, io) => {
     const id = String(projectId);
     const { project, dir, config } = await loadRunConfig(id, io);
+    const compiled = packageCommand(config.env, packageName);
+    if (compiled?.error) return { success: false, message: compiled.error };
+    const usesPip = !compiled && config.env !== 'node';
     await driver.ensureWorkspace(id, config.env, dir);
-    const cmd = config.env === 'node'
+    const cmd = compiled ? compiled.cmd : config.env === 'node'
         ? `npm install --no-audit --no-fund --save '${packageName}'`
         : `pip install --user --no-warn-script-location '${packageName}'`;
     const out = emitter(io, id);
     out.console(`📦 ${cmd}`, 'info');
     const code = await execToCompletion(id, `pkg-${Date.now()}`, cmd, {
-        cwd: config.env === 'node' ? config.root : '',
+        cwd: usesPip ? '' : config.root,
         env: await buildEnv(id, project),
         onLine: (l) => out.console(l, 'info')
     });
-    if (config.env !== 'node' && code === 0) {
+    if (usesPip && code === 0) {
         // Remember it so deploys and teammates get it too
         const reqPath = path.join(dir, 'requirements.txt');
         const fs = require('fs');

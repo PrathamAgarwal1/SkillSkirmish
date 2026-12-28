@@ -14,7 +14,11 @@ const PROJECT_TYPE_INFO = {
     'Python API (FastAPI)': 'FastAPI with interactive /docs · deploys as a server',
     'Python Script': 'Python scripts with an interactive terminal',
     'Machine Learning (Jupyter)': 'JupyterLab, pandas, scikit-learn, PyTorch, Kaggle CLI · deploys a Streamlit app',
-    'Android (Expo)': 'React Native app: browser preview + your phone via Expo Go · deploys the web build'
+    'Android (Expo)': 'React Native app: browser preview + your phone via Expo Go · deploys the web build',
+    'Go API': 'REST API with Go\'s standard library · deploys as a server · needs a server with Docker',
+    'Rust Program': 'Cargo project with tests · needs a server with Docker',
+    'C++ Program': 'C or C++ over several files, with keyboard input · also runs in the browser',
+    'Java Program': 'Java 21, plain or with Maven/Gradle · needs a server with Docker'
 };
 const projectTypes = Object.keys(PROJECT_TYPE_INFO);
 

@@ -5,7 +5,8 @@ const Schema = mongoose.Schema;
 // Keep in sync with the templates in sandbox/templates.js and the client's CreateProjectModal
 const PROJECT_TYPES = [
     'React App', 'MERN Stack', 'Next.js', 'Node.js API', 'Express + EJS', 'Vanilla Web',
-    'Python API (FastAPI)', 'Python Script', 'Machine Learning (Jupyter)', 'Android (Expo)'
+    'Python API (FastAPI)', 'Python Script', 'Machine Learning (Jupyter)', 'Android (Expo)',
+    'Go API', 'Rust Program', 'C++ Program', 'Java Program'
 ];
 
 const ProjectSchema = new Schema({
