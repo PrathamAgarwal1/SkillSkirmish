@@ -27,6 +27,42 @@ describe('sign-in', () => {
     });
 });
 
+describe('limits', () => {
+    test('guessing one account\'s password is stopped, and other accounts still work', async () => {
+        for (const name of ['grace', 'linus']) {
+            await s.api.post('/api/auth/register').send({ username: name, email: `${name}@example.test`, password: 'right password' });
+        }
+        const login = (email, password) => s.api.post('/api/auth/login').send({ email, password });
+        for (let i = 0; i < 10; i++) assert.equal((await login('grace@example.test', `guess ${i}`)).status, 400);
+        // Even the right password: otherwise the answer would tell the attacker they found it
+        const blocked = await login(' GRACE@example.test', 'right password');
+        assert.equal(blocked.status, 429);
+        assert.match(blocked.body.msg, /this account/);
+        assert.equal((await login('linus@example.test', 'right password')).status, 200);
+    });
+
+    test('running is limited per person, not per network', async () => {
+        const [busy, other] = [await s.user(), await s.user()];
+        const run = (u) => s.api.post('/api/execute/setup').set('x-auth-token', u.token).send({});
+        const statuses = [];
+        for (let i = 0; i < 41; i++) statuses.push((await run(busy)).status);
+        assert.equal(statuses[39] !== 429 && statuses[40], 429);
+        assert.notEqual((await run(other)).status, 429);
+    });
+
+    test('a chat flood is cut off with a message', async () => {
+        const owner = await s.user();
+        const { roomId } = await s.project(owner);
+        const socket = await s.socket(owner.token);
+        const joined = nextEvent(socket, 'roomUsers');
+        socket.emit('joinRoom', { roomId });
+        await joined;
+        const limited = nextEvent(socket, 'rate-limited');
+        for (let i = 0; i < 15; i++) socket.emit('chatMessage', { roomId, text: `spam ${i}` });
+        assert.equal((await limited).event, 'chatMessage');
+    });
+});
+
 describe('response headers', () => {
     test('API answers can not be framed, sniffed or run as a page', async () => {
         const { headers } = await s.api.get('/api/health');

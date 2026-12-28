@@ -4,6 +4,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
+const limits = require('./middleware/limits');
 const { installBodyParsers } = require('./middleware/body');
 
 const createApp = () => {
@@ -41,6 +42,7 @@ const createApp = () => {
         crossOriginResourcePolicy: { policy: 'cross-origin' }
     }));
     app.use(cors(corsOptions));
+    app.use('/api', limits.everything);
     installBodyParsers(app);
 
     // Basic health check endpoint

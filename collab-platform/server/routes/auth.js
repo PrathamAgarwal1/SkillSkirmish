@@ -2,22 +2,13 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const rateLimit = require('express-rate-limit');
 const User = require('../models/User');
 const auth = require('../middleware/auth');
+const limits = require('../middleware/limits');
 const { signSession } = require('../utils/tokens');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,30}$/;
-
-// Slow down credential stuffing / brute force against login and register
-const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 20,
-    message: { msg: 'Too many attempts. Please try again in a few minutes.' },
-    standardHeaders: true,
-    legacyHeaders: false
-});
 
 router.get('/', auth, async (req, res) => {
     try {
@@ -33,7 +24,7 @@ router.get('/', auth, async (req, res) => {
 
 // @route    POST api/auth/register
 // @desc     Register user
-router.post('/register', authLimiter, async (req, res) => {
+router.post('/register', limits.register, async (req, res) => {
     const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
@@ -66,7 +57,7 @@ router.post('/register', authLimiter, async (req, res) => {
 
 // @route    POST api/auth/login
 // @desc     Authenticate user & get token
-router.post('/login', authLimiter, async (req, res) => {
+router.post('/login', limits.loginPerIp, limits.loginPerAccount, async (req, res) => {
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
 

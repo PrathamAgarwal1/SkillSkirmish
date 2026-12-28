@@ -71,10 +71,14 @@ const AppContent = () => {
         });
       };
 
+      const handleRateLimited = ({ error }) => toast.warn(error, { toastId: 'rate-limited', theme: 'dark' });
+
       socket.on('new-notification', handleNewNotification);
+      socket.on('rate-limited', handleRateLimited);
 
       return () => {
         socket.off('new-notification', handleNewNotification);
+        socket.off('rate-limited', handleRateLimited);
         socket.disconnect();
       };
     } else {

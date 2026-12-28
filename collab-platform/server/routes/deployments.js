@@ -2,6 +2,7 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const limits = require('../middleware/limits');
 const { requireProjectAccess } = require('../utils/access');
 const deployService = require('../services/deployService');
 
@@ -23,7 +24,7 @@ router.get('/:projectId', auth, requireProjectAccess(fromParams), handle(async (
 }));
 
 // Browser mode: publish a static site the IDE built in the browser. Body: { files: [{ path, data (base64) }], builder }
-router.post('/:projectId/publish', auth, requireProjectAccess(fromParams), handle(async (req, res) => {
+router.post('/:projectId/publish', auth, limits.publish, requireProjectAccess(fromParams), handle(async (req, res) => {
     const result = await deployService.publishStatic(req.params.projectId, req.user.id, {
         files: req.body.files,
         builder: typeof req.body.builder === 'string' ? req.body.builder.slice(0, 80) : undefined
@@ -32,7 +33,7 @@ router.post('/:projectId/publish', auth, requireProjectAccess(fromParams), handl
 }));
 
 // Start a new deploy (build runs in the background; progress arrives over the socket)
-router.post('/:projectId', auth, requireProjectAccess(fromParams), handle(async (req, res) => {
+router.post('/:projectId', auth, limits.publish, requireProjectAccess(fromParams), handle(async (req, res) => {
     const result = await deployService.deployProject(req.params.projectId, req.user.id, io(req));
     res.status(result.success ? 202 : 400).json(result);
 }));

@@ -1,28 +1,9 @@
 // routes/ai.js
 const express = require('express');
 const router = express.Router();
-const rateLimit = require('express-rate-limit');
 const auth = require('../middleware/auth');
+const limits = require('../middleware/limits');
 const { generateChatResponse, explainCode, autocompleteCode, evaluateResponse, generateQuestion } = require('../services/aiService');
-
-/* ---------------------------------------------------------
-   RATE LIMITERS
---------------------------------------------------------- */
-const chatLimiter = rateLimit({
-    windowMs: 60 * 1000, // 1 minute
-    max: 30,
-    message: { msg: 'Too many requests. Please wait a moment before trying again.' },
-    standardHeaders: true,
-    legacyHeaders: false
-});
-
-const autocompleteLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 60,
-    message: { msg: 'Autocomplete rate limit reached. Please slow down.' },
-    standardHeaders: true,
-    legacyHeaders: false
-});
 
 /* ---------------------------------------------------------
    INPUT VALIDATION HELPERS
@@ -35,7 +16,7 @@ function validateString(val, maxLen = 10000) {
    POST /api/ai/chat
    Body: { messages: [{ role: "user"|"assistant", content: "..." }] }
 --------------------------------------------------------- */
-router.post('/chat', auth, chatLimiter, async (req, res) => {
+router.post('/chat', auth, limits.aiChat, async (req, res) => {
     try {
         const { messages } = req.body;
 
@@ -68,7 +49,7 @@ router.post('/chat', auth, chatLimiter, async (req, res) => {
    POST /api/ai/explain
    Body: { code: "...", language: "javascript" }
 --------------------------------------------------------- */
-router.post('/explain', auth, chatLimiter, async (req, res) => {
+router.post('/explain', auth, limits.aiChat, async (req, res) => {
     try {
         const { code, language } = req.body;
 
@@ -89,7 +70,7 @@ router.post('/explain', auth, chatLimiter, async (req, res) => {
    POST /api/ai/autocomplete
    Body: { context: "...", language: "javascript", cursorPosition: number }
 --------------------------------------------------------- */
-router.post('/autocomplete', auth, autocompleteLimiter, async (req, res) => {
+router.post('/autocomplete', auth, limits.aiComplete, async (req, res) => {
     try {
         const { context, language, cursorPosition } = req.body;
 
@@ -112,7 +93,7 @@ router.post('/autocomplete', auth, autocompleteLimiter, async (req, res) => {
    POST /api/ai/evaluate
    Body: { question, userAnswer, correctAnswer, language? }
 --------------------------------------------------------- */
-router.post('/evaluate', auth, chatLimiter, async (req, res) => {
+router.post('/evaluate', auth, limits.aiChat, async (req, res) => {
     try {
         const { question, userAnswer, correctAnswer, language } = req.body;
 
@@ -136,7 +117,7 @@ router.post('/evaluate', auth, chatLimiter, async (req, res) => {
    POST /api/ai/generate-question
    Body: { topic, difficulty?, type?, existingQuestions? }
 --------------------------------------------------------- */
-router.post('/generate-question', auth, chatLimiter, async (req, res) => {
+router.post('/generate-question', auth, limits.aiChat, async (req, res) => {
     try {
         const { topic, difficulty, type, existingQuestions } = req.body;
 

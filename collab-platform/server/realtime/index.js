@@ -11,6 +11,7 @@ const { resolveMentions } = require('../utils/mentions');
 const { readSession } = require('../utils/tokens');
 const { allowedOrigins } = require('../utils/origins');
 const { getProjectAccess, isRoomMember, isValidId, idEquals } = require('../utils/access');
+const { limitEvents } = require('./limits');
 const mediasoupManager = require('../mediasoup/mediasoupManager');
 const collabManager = require('../services/collabManager');
 
@@ -76,6 +77,7 @@ const createRealtime = (server) => {
 
     io.on('connection', (socket) => {
         const userId = socket.userId;
+        limitEvents(socket);
         userSocketMap[userId] = socket.id;
         voice.register(socket, { safe, ack });
         battles.register(socket, { safe, ack });

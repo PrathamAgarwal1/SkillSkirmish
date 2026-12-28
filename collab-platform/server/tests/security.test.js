@@ -49,3 +49,14 @@ describe('session tokens', () => {
         assert.equal(readSession(undefined), null);
     });
 });
+
+describe('socket event limits', () => {
+    const { createBucket } = require('../realtime/limits');
+
+    test('allows a burst, then a steady rate', () => {
+        const take = createBucket({ burst: 3, perSecond: 2 }, 0);
+        assert.deepEqual([take(0), take(0), take(0), take(0)], [true, true, true, false]);
+        assert.deepEqual([take(500), take(500)], [true, false]); // half a second gives one back
+        assert.deepEqual([take(60000), take(60000), take(60000), take(60000)], [true, true, true, false]); // never more than a burst
+    });
+});

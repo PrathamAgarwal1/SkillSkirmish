@@ -7,8 +7,8 @@
 const express = require('express');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
-const rateLimit = require('express-rate-limit');
 const auth = require('../middleware/auth');
+const limits = require('../middleware/limits');
 
 const router = express.Router();
 
@@ -19,15 +19,6 @@ const SERVICES = new Set(['git-upload-pack', 'git-receive-pack']);
 const MAX_UPLOAD = 100 * 1024 * 1024;   // a push
 const MAX_DOWNLOAD = 300 * 1024 * 1024; // a clone/fetch
 const FORWARD_HEADERS = ['accept', 'content-type', 'authorization', 'git-protocol'];
-
-const limiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 400,
-    keyGenerator: (req) => `git:${req.user.id}`,
-    message: { msg: 'Too many git requests. Please wait a few minutes.' },
-    standardHeaders: true,
-    legacyHeaders: false
-});
 
 const sizeLimit = (max, label) => {
     let total = 0;
@@ -40,7 +31,7 @@ const sizeLimit = (max, label) => {
     });
 };
 
-router.all('/:host/*', auth, limiter, async (req, res) => {
+router.all('/:host/*', auth, limits.git, async (req, res) => {
     const host = String(req.params.host).toLowerCase();
     const path = `/${req.params[0] || ''}`;
     if (!HOSTS.has(host)) return res.status(403).json({ msg: `Git host not supported: ${host}. Use GitHub, GitLab, Bitbucket or Codeberg.` });
