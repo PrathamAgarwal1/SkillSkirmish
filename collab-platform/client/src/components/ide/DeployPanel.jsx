@@ -239,6 +239,13 @@ const DeployPanel = ({ projectId, projectName, runConfig, onClose }) => {
                 <div style={{ padding: 16, overflow: 'auto', flex: 1 }}>
                     {error && <div style={{ color: 'var(--gh-f85149)', fontSize: 13, marginBottom: 10 }}>✕ {error}</div>}
 
+                    {deployment?.takenDown && (
+                        <div role="alert" style={{ color: 'var(--gh-f85149)', border: '1px solid var(--gh-5a1d1d)', borderRadius: 6, padding: '10px 12px', fontSize: 13, marginBottom: 12 }}>
+                            <b>An admin took this app down:</b> {deployment.takenDown.reason}<br />
+                            Nobody can open it, and it can't be published again until an admin restores it.
+                        </div>
+                    )}
+
                     {tab === 'deploy' && (
                         <>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -251,14 +258,14 @@ const DeployPanel = ({ projectId, projectName, runConfig, onClose }) => {
     : runConfig?.deploy?.reason}
                                     </div>
                                 </div>
-                                <button className="btn-primary-ide" onClick={deploy} disabled={!canDeploy || building} style={{ padding: '8px 18px' }}>
+                                <button className="btn-primary-ide" onClick={deploy} disabled={!canDeploy || building || !!deployment?.takenDown} style={{ padding: '8px 18px' }}>
                                     {building ? 'Deploying…' : deployment?.activeVersion ? 'Deploy new version' : 'Deploy'}
                                 </button>
                             </div>
 
                             <Pipeline stages={stagesFor(deployment, building, logLines)} />
 
-                            {deployment?.activeVersion && !building && (
+                            {deployment?.activeVersion && !building && !deployment.takenDown && (
                                 <ShareCard projectId={projectId} deployment={deployment} onChange={setDeployment} />
                             )}
 
@@ -269,7 +276,7 @@ const DeployPanel = ({ projectId, projectName, runConfig, onClose }) => {
                                         {deployment.url}
                                     </a>
                                     {deployment.activeVersion && <span style={{ fontSize: 12, color: 'var(--gh-8b949e)' }}>v{deployment.activeVersion}</span>}
-                                    {deployment.status === 'live' && <button className="btn-secondary-ide" onClick={() => action('stop')}>Stop</button>}
+                                    {deployment.status === 'live' && !deployment.takenDown && <button className="btn-secondary-ide" onClick={() => action('stop')}>Stop</button>}
                                     {deployment.status === 'stopped' && deployment.activeVersion && (
                                         <button className="btn-secondary-ide" onClick={() => action('rollback', { version: deployment.activeVersion })}>Start</button>
                                     )}
@@ -313,7 +320,7 @@ const DeployPanel = ({ projectId, projectName, runConfig, onClose }) => {
 
                     {tab === 'env' && <EnvEditor projectId={projectId} />}
 
-                    {tab === 'deploy' && deployment && !building && (
+                    {tab === 'deploy' && deployment && !building && !deployment.takenDown && (
                         <div style={{ marginTop: 14, padding: '10px 12px', border: '1px solid var(--gh-5a1d1d)', borderRadius: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                             <div style={{ flex: 1, minWidth: 220, fontSize: 12, color: 'var(--gh-8b949e)' }}>
                                 <b style={{ color: 'var(--gh-f85149)' }}>Remove</b> · Stop takes the app offline but keeps its versions. Delete removes everything, including the link.

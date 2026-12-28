@@ -96,6 +96,15 @@ To try it on your own computer, use `SITE_ADDRESS=http://localhost` and `API_ADD
 
 The website and the API need **different addresses**. Published projects are served by the API, and on the website's own address their code could read visitors' sign-in tokens.
 
+## Admins
+
+Admins see reports, take down apps and block accounts on `/admin`. The rights are given with a command in `server/`, with `MONGO_URI` set to your database. For a free host without a command line, run it on your own computer.
+
+```bash
+npm run admin -- grant <username>     # also: revoke <username>, list
+docker compose exec api npm run admin -- grant <username>     # with Docker Compose
+```
+
 ## Settings for size and monitoring
 
 These work with every kind of hosting. All are optional.

@@ -18,6 +18,7 @@ SkillSkirmish combines a powerful IDE, real-time video/audio communication, coll
 - **✨ Fix with AI**: For a run or test that failed, shows the change it would make side by side. Nothing changes until you apply it.
 - **🕘 History**: Every save and every run is kept, with who did it. Go back to an earlier version of a file, or start an earlier run again.
 - **🔎 Search**: Open any file with Ctrl+P, and find text in the whole project with Ctrl+Shift+F.
+- **🛡️ Moderation**: Report harmful apps. Admins take them down, block accounts, and see a log of every decision.
 - **🧩 Project Templates**: React, MERN, Next.js, Node API, Express + EJS, Vanilla Web, FastAPI, Python Script, Machine Learning (Jupyter + Streamlit) and Android (Expo / React Native).
 - **🏆 Matchmaking & Competitive Coding**: Challenge peers, improve your algorithmic skills, and dynamically adjust your rating based on performance.
 - **📁 Project & Room Management**: Organize your codebases into distinct projects and invite friends to collaborative real-time rooms.

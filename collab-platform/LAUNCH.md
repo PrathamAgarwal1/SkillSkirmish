@@ -24,7 +24,7 @@ Nothing here has been launched yet. This is the list to go through when it is, a
 **For people**
 - [ ] A privacy page: what is stored, which AI services get code, how to have an account deleted
 - [ ] An address for reports of abuse, because anyone can publish an app
-- [ ] A way to block an account and take down its apps. **This isn't built yet**, it only works by hand in the database.
+- [ ] At least one admin (`npm run admin -- grant <username>` in `server/`, with `MONGO_URI` set), who looks at the reports on `/admin`
 - [ ] The WebContainer licence, if the product earns money
 
 ## A new version
@@ -65,7 +65,7 @@ At worst, a day of work is lost. If that is too much, use a MongoDB with continu
 | "I don't see what the others type" | `docker compose logs --tail 100 live` | `docker compose restart live`, unless `ss_oldest_unsaved_seconds` is high |
 | "My last changes are gone" | The file's history in the IDE (🕘), the last 50 saves | |
 | `ss_oldest_unsaved_seconds` is high | MongoDB: `docker compose logs mongo`, disk space | **Don't restart live.** The edits are only in its memory. They are saved when the database is back. |
-| Somebody publishes something bad | The project's owner is in the database: `deployments` → `project` → `room` → `owner` | There is no button for this yet. Set `visibility` of the deployment to `private` in the database, and check that the app no longer opens for a visitor. The account itself can't be blocked yet: whoever is signed in stays signed in for as long as the token lasts, and can publish again |
+| Somebody publishes something bad | The project's owner is in the database: `deployments` → `project` → `room` → `owner` | On the website, `/admin` → Apps: paste the address and take it down. Block the account too when it was on purpose: that signs it out everywhere and takes its other apps offline. Pictures and scripts can stay in a visitor's browser for 5 more minutes. A blocked person can still sign up again with another email address |
 | A secret got out | | Replace it. `JWT_SECRET`: everyone signs in again. `SECRETS_KEY`: everyone enters their project variables again. |
 
 ## Costs, roughly

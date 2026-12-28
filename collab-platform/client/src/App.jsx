@@ -41,11 +41,12 @@ const BattleJoin = lazyPage(() => import('./pages/BattlePage').then(m => ({ defa
 const BattleArena = lazyPage(() => import('./pages/BattleArena'));
 const FriendsPage = lazyPage(() => import('./pages/FriendsPage'));
 const OpenAppPage = lazyPage(() => import('./pages/OpenAppPage'));
+const AdminPage = lazyPage(() => import('./pages/AdminPage'));
 const AppearancePage = lazyPage(() => import('./pages/AppearancePage'));
 
 // We need an inner component to use the navigate hook inside the context of Router
 const AppContent = () => {
-  const { user, isAuthenticated } = useContext(AuthContext);
+  const { user, isAuthenticated, logout } = useContext(AuthContext);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   // useNavigate() returns a new function on every route change; reading it through a ref keeps the
@@ -81,10 +82,18 @@ const AppContent = () => {
 
       const handleRateLimited = ({ error }) => toast.warn(error, { toastId: 'rate-limited', theme: 'dark' });
 
+      // The server closes the connection right after this. The message stays until it is closed.
+      const handleBlocked = ({ reason }) => {
+        logout();
+        toast.error(`This account is blocked: ${reason}`, { toastId: 'blocked', autoClose: false, theme: 'dark' });
+      };
+
+      socket.on('account-blocked', handleBlocked);
       socket.on('new-notification', handleNewNotification);
       socket.on('rate-limited', handleRateLimited);
 
       return () => {
+        socket.off('account-blocked', handleBlocked);
         socket.off('new-notification', handleNewNotification);
         socket.off('rate-limited', handleRateLimited);
         socket.disconnect();
@@ -93,7 +102,7 @@ const AppContent = () => {
       // Disconnect if logged out
       socket.disconnect();
     }
-  }, [isAuthenticated, userId]);
+  }, [isAuthenticated, userId, logout]);
 
   return (
     <VoiceProvider>
@@ -126,6 +135,7 @@ const AppContent = () => {
 
               <Route path="/friends" element={<PrivateRoute><FriendsPage /></PrivateRoute>} />
               <Route path="/appearance" element={<AppearancePage />} />
+              <Route path="/admin" element={<PrivateRoute><AdminPage /></PrivateRoute>} />
               <Route path="/open/:slug" element={<PrivateRoute><OpenAppPage /></PrivateRoute>} />
 
               {/* Code battles */}

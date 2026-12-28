@@ -79,10 +79,26 @@ The server doesn't trust files from a sandbox either. Test results are read by a
 | A published app stealing sign-in tokens | Apps are served from another address than the website, so the browser keeps them apart. |
 | Guessing passwords | Failed sign-ins are counted per account and per address, shared by all servers. |
 | Flooding | A limit per person for anything that costs CPU, disk, bandwidth or AI. Small request bodies, except where files are uploaded, and there only after signing in. |
+| Harmful published apps | Anyone signed in can report one. Admins take it down, and its team can't publish it again or delete it to get a new address. |
+| A harmful account that is already signed in | See [below](#taking-back-a-sign-in). |
 | Stolen database | Passwords are hashed. Projects' variables are encrypted (AES-256-GCM) with a key that isn't in the database. |
 | Secrets reaching an AI service | "Fix with AI" leaves out `.env` and key files, and hides the values of the project's variables. |
 | Instructions hidden in code for the AI | It can only propose. Its answer must be exact edits of files it was given, and a person applies them. |
 | A break-in in a server | No root, read-only disk, no capabilities. MongoDB and Redis can't be reached from outside. |
+
+### Taking back a sign-in
+
+A sign-in token says who you are and is valid for 10 hours. No server has to look anything up, which is fast, but also means that nobody can take it back. So blocking an account needs one more question per request: is it blocked?
+
+| Way | Cost | A block works after |
+|---|---|---|
+| Ask the database every time | One more query for every request | At once |
+| Tokens that last a few minutes, and are renewed | A second kind of token, and more to get wrong | Minutes |
+| **Keep the list of blocked accounts in memory** | One small query per server every 10 seconds | At once on one server, 10 seconds on the others |
+
+The list is short, because few accounts are blocked, so the third way costs almost nothing. When the database is away, the last list still counts. Open connections are closed at once on all servers, through Redis.
+
+Admin rights are the opposite: rarely needed and dangerous. They are read from the database every time, and only a command with access to the database can give them.
 
 ## Things that must happen once
 
