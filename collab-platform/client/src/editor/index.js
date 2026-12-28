@@ -1,6 +1,6 @@
 // The code editor, served from our own site instead of a CDN. Always import it from here: it is what
 // makes a page download the editor, so keep it out of code that every page loads.
-import Editor, { loader } from '@monaco-editor/react';
+import Editor, { DiffEditor, loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
@@ -22,5 +22,5 @@ self.MonacoEnvironment = {
 loader.config({ monaco });
 attachEditor(monaco);
 
-export { monaco };
+export { DiffEditor, monaco };
 export default Editor;

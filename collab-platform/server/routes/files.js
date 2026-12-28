@@ -3,6 +3,7 @@ const router = express.Router();
 const auth = require('../middleware/auth');
 const limits = require('../middleware/limits');
 const { searchProject } = require('../utils/textSearch');
+const fileHistory = require('../utils/fileHistory');
 const File = require('../models/File');
 const fs = require('fs');
 const path = require('path');
@@ -124,6 +125,17 @@ router.get('/:fileId', auth, loadFileWithAccess, (req, res) => {
     res.json(req.file);
 });
 
+// Earlier versions of a file, and what was in one of them
+router.get('/:fileId/versions', auth, loadFileWithAccess, async (req, res) => {
+    res.json(await fileHistory.list(req.file._id));
+});
+
+router.get('/:fileId/versions/:versionId', auth, loadFileWithAccess, async (req, res) => {
+    const version = isValidId(req.params.versionId) && await fileHistory.read(req.file._id, req.params.versionId);
+    if (!version) return res.status(404).json({ msg: 'Version not found' });
+    res.json(version);
+});
+
 // Create a new file or folder
 router.post('/', auth, requireProjectAccess(req => req.body.projectId), async (req, res) => {
     const { projectId, isFolder, content } = req.body;
@@ -196,8 +208,12 @@ router.put('/:fileId', auth, loadFileWithAccess, async (req, res) => {
         const file = req.file;
         if (file.isFolder) return res.status(400).json({ msg: 'Cannot write content to a folder' });
 
+        const before = file.content;
         file.content = typeof req.body.content === 'string' ? req.body.content : '';
         await file.save();
+        // Saving worked; a problem with the history shouldn't look like it didn't
+        await fileHistory.remember({ file, before, userId: req.user.id })
+            .catch(err => console.error('File history error:', err.message));
 
         syncToDisk(file.project, file.path, file.content, false);
         res.json(file);

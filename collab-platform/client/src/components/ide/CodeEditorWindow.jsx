@@ -5,6 +5,7 @@ import * as Y from 'yjs';
 import { MonacoBinding } from 'y-monaco';
 import { socket } from '../../socket';
 import { createUpdateBatcher } from '../../collab/updateBatcher.js';
+import FileHistoryPanel from './FileHistoryPanel';
 import { registerAIAutocomplete } from '../AI/CodeSuggestionOverlay';
 
 // Cursor color palette for remote collaborators
@@ -28,6 +29,7 @@ const CodeEditorWindow = ({
     const [isConnected, setIsConnected] = useState(socket.connected);
     const [isEditorMounted, setIsEditorMounted] = useState(false);
     const [collaborators, setCollaborators] = useState([]); // others editing this same file
+    const [showHistory, setShowHistory] = useState(false);
     const editorRef = useRef(null);
     const monacoRef = useRef(null);
     const cleanupRef = useRef(null);   // ends live editing of this file
@@ -402,6 +404,15 @@ const CodeEditorWindow = ({
         setIsDirty(false);
     };
 
+    /** Puts an earlier version back as one edit: everyone in the file sees it, and Ctrl+Z undoes it. */
+    const restoreVersion = (text) => {
+        const editor = editorRef.current;
+        editor.pushUndoStop();
+        editor.executeEdits('history', [{ range: editor.getModel().getFullModelRange(), text }]);
+        editor.pushUndoStop();
+        handleSave();
+    };
+
     const getLanguageFromFilename = (filename) => {
         if (!filename) return 'plaintext';
         const ext = filename.split('.').pop().toLowerCase();
@@ -560,6 +571,9 @@ const CodeEditorWindow = ({
                             🤖
                         </button>
                     )}
+                    {currentFile && (
+                        <button className="window-btn" onClick={() => setShowHistory(true)} title="Earlier versions of this file">🕘</button>
+                    )}
                     <button
                         className="window-btn"
                         onClick={handleSave}
@@ -616,6 +630,15 @@ const CodeEditorWindow = ({
                     </div>
                 )}
             </div>
+            {showHistory && (
+                <FileHistoryPanel
+                    file={currentFile}
+                    language={currentLanguage}
+                    getCurrent={() => editorRef.current?.getValue() ?? content}
+                    onRestore={restoreVersion}
+                    onClose={() => setShowHistory(false)}
+                />
+            )}
         </div>
     );
 };

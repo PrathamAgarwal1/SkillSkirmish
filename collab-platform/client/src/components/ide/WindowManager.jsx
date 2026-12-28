@@ -301,15 +301,21 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         setActiveFileProcessId, refreshFiles, openFile: openFileByPath, user, onRunConfig: setRunConfig
     });
 
+    // Ctrl+P: find a file. Ctrl+Shift+F: find text in all files. Taken before the editor sees the key.
+    useEffect(() => {
+        const onKey = (e) => {
+            if (!(e.ctrlKey || e.metaKey) || e.code !== (e.shiftKey ? 'KeyF' : 'KeyP')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setGoTo(e.shiftKey ? 'text' : 'files');
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, []);
+
     // Keyboard Shortcuts
     useEffect(() => {
         const handleKeyDown = (e) => {
-            // Ctrl+P: find a file. Ctrl+Shift+F: find text in all files
-            if ((e.ctrlKey || e.metaKey) && (e.shiftKey ? e.code === 'KeyF' : e.code === 'KeyP')) {
-                e.preventDefault();
-                e.stopPropagation();
-                setGoTo(e.shiftKey ? 'text' : 'files');
-            }
             // Ctrl+S or Cmd+S: Save current file
             if ((e.ctrlKey || e.metaKey) && e.key === 's') {
                 e.preventDefault();
@@ -329,9 +335,8 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
             }
         };
 
-        // Before the editor sees the key
-        window.addEventListener('keydown', handleKeyDown, true);
-        return () => window.removeEventListener('keydown', handleKeyDown, true);
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
     }, [currentFile, fileContent, isDirty, activeFileProcessId]);
 
     // Load files on mount

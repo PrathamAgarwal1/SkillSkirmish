@@ -7,10 +7,10 @@ const User = require('../models/User');
 const Message = require('../models/Message');
 const Notification = require('../models/Notification');
 const Project = require('../models/Project');
-const File = require('../models/File');
 const { ROOM_WEIGHTS, computeRoomScore } = require('../utils/matchmaking');
 const { isValidId, idEquals, isRoomMember, getProjectDir } = require('../utils/access');
 const { ask } = require('../utils/cluster');
+const { deleteProjectData } = require('../utils/projectData');
 const voice = require('../voice/voiceManager');
 const { emitToUser } = require('../realtime/users');
 
@@ -520,7 +520,7 @@ router.delete('/:id', auth, async (req, res) => {
         }
 
         await Promise.all([
-            File.deleteMany({ project: { $in: projectIds } }),
+            deleteProjectData(projectIds),
             Project.deleteMany({ room: room._id }),
             Message.deleteMany({ room: room._id }),
             Notification.deleteMany({ relatedId: room._id })

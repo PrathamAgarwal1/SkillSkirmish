@@ -155,6 +155,39 @@ describe('database', () => {
     });
 });
 
+describe('file history', () => {
+    test('keeps every save, and what was there before the first one', async () => {
+        const [owner, stranger] = [await s.user(), await s.user()];
+        const { projectId } = await s.project(owner);
+        const File = require('../models/File');
+        const FileVersion = require('../models/FileVersion');
+        const file = await File.create({ name: 'a.js', path: 'a.js', project: projectId, content: 'original' });
+        const as = (req, user = owner) => req.set('x-auth-token', user.token);
+        const save = (content) => as(s.api.put(`/api/files/${file.id}`)).send({ content });
+        const versions = async () => (await as(s.api.get(`/api/files/${file.id}/versions`))).body;
+
+        await save('second');
+        await save('second'); // nothing new
+        await save('third');
+        const list = await versions();
+        assert.deepEqual(list.map(v => [v.by, v.size]), [[owner.username, 5], [owner.username, 6], [null, 8]]);
+        const oldest = await as(s.api.get(`/api/files/${file.id}/versions/${list[2].id}`));
+        assert.equal(oldest.body.content, 'original');
+        assert.equal((await as(s.api.get(`/api/files/${file.id}/versions`), stranger)).status, 403);
+
+        // Another file's version can't be read through this one
+        const other = await File.create({ name: 'b.js', path: 'b.js', project: projectId, content: '' });
+        assert.equal((await as(s.api.get(`/api/files/${other.id}/versions/${list[0].id}`))).status, 404);
+
+        const { KEEP, remember } = require('../utils/fileHistory');
+        for (let i = 0; i < KEEP + 5; i++) await remember({ file: { _id: file._id, project: file.project, content: `v${i}` }, userId: owner.id });
+        assert.equal((await versions()).length, KEEP);
+
+        await as(s.api.delete(`/api/projects/${projectId}`));
+        assert.equal(await FileVersion.countDocuments({ project: projectId }), 0);
+    });
+});
+
 describe('searching a project', () => {
     test('finds text with its place, only in projects you may see', async () => {
         const [owner, stranger] = [await s.user(), await s.user()];

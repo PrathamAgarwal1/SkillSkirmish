@@ -6,12 +6,12 @@ const Room = require('../models/Room');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const Message = require('../models/Message');
-const File = require('../models/File');
 const fs = require('fs');
 // Import the template manager to create File documents correctly
 const { createProjectFiles } = require('../utils/templateManager');
 const { isValidId, isRoomMember, getProjectDir } = require('../utils/access');
 const { ask } = require('../utils/cluster');
+const { deleteProjectData } = require('../utils/projectData');
 const { emitToUser } = require('../realtime/users');
 const { encrypt, decrypt, validateKey } = require('../utils/secrets');
 
@@ -170,7 +170,7 @@ router.delete('/:id', [auth, checkRoomAccess], async (req, res) => {
         const io = req.app.get('socketio');
         await ask(io, 'project:stop', project._id);
         await ask(io, 'deployment:destroy', project._id);
-        await File.deleteMany({ project: project._id });
+        await deleteProjectData([project._id]);
         await project.deleteOne();
         fs.rm(getProjectDir(project._id), { recursive: true, force: true }, () => {});
 
