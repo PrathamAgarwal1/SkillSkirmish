@@ -33,19 +33,23 @@ const ProjectSchema = new Schema({
         type: Schema.Types.ObjectId,
         ref: 'User'
     }],
-    // Environment variables / secrets for runs and deployments. Values are AES-GCM encrypted
-    // (utils/secrets.js) and never sent back to the client in plain text.
     // Set when the project was forked from a gallery app
     forkedFrom: {
         project: { type: Schema.Types.ObjectId, ref: 'Project' },
         slug: String
     },
+    // Environment variables / secrets for runs and deployments. Values are AES-GCM encrypted
+    // (utils/secrets.js) and never sent back to the client in plain text.
     envVars: [{
         _id: false,
         key: { type: String, required: true },
         value: { type: String, required: true }
     }]
-}, { timestamps: true });
+}, {
+    timestamps: true,
+    // Whatever route answers with a project: its secrets stay here, even though they are encrypted
+    toJSON: { transform: (_doc, json) => { delete json.envVars; return json; } }
+});
 
 module.exports = mongoose.model('Project', ProjectSchema);
 module.exports.PROJECT_TYPES = PROJECT_TYPES;

@@ -108,6 +108,28 @@ describe('project files', () => {
     });
 });
 
+describe('project secrets', () => {
+    test('are listed by name only, and never sent along with the project', async () => {
+        const owner = await s.user();
+        const { projectId, roomId } = await s.project(owner);
+        const as = (req) => req.set('x-auth-token', owner.token);
+        const saved = await as(s.api.put(`/api/projects/${projectId}/env`)).send({ envVars: [{ key: 'API_KEY', value: 'very-secret-42' }] });
+        assert.deepEqual(saved.body.envVars, [{ key: 'API_KEY', preview: '••••••42' }]);
+
+        const answers = await Promise.all([
+            as(s.api.get(`/api/projects/${projectId}`)),
+            as(s.api.get(`/api/projects/room/${roomId}`)),
+            as(s.api.put(`/api/projects/${projectId}`)).send({ name: 'Renamed' })
+        ]);
+        for (const res of answers) {
+            assert.equal(res.status, 200);
+            assert.doesNotMatch(res.text, /envVars|API_KEY/);
+        }
+        // Renaming the project must not lose them
+        assert.equal((await as(s.api.get(`/api/projects/${projectId}/env`))).body.envVars.length, 1);
+    });
+});
+
 describe('request size', () => {
     const mb = (n) => 'x'.repeat(n * 1024 * 1024);
 
