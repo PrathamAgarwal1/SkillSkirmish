@@ -303,7 +303,11 @@ describe('sockets', () => {
 
         let leaked = false;
         c.on('message', () => { leaked = true; });
-        const got = nextEvent(b, 'message');
+        // "... has joined the room" may still be on its way, so wait for this message and not just the next one
+        const got = new Promise((resolve, reject) => {
+            setTimeout(reject, 3000, new Error('the message did not arrive')).unref();
+            b.on('message', m => { if (m.text === 'hello') resolve(m); });
+        });
         a.emit('chatMessage', { roomId, text: 'hello' });
         assert.equal((await got).text, 'hello');
         c.emit('chatMessage', { roomId, text: 'let me in' });
