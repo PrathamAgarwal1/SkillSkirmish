@@ -11,6 +11,7 @@
 const jwt = require('jsonwebtoken');
 const Deployment = require('../models/Deployment');
 const User = require('../models/User');
+const { ALGORITHM } = require('../utils/tokens');
 const { getProjectAccess } = require('../utils/access');
 const { areFriends } = require('../utils/friends');
 
@@ -30,10 +31,10 @@ async function canView(dep, userId) {
     return visibility === 'friends' && !!dep.visibilityOwner && await areFriends(dep.visibilityOwner, userId);
 }
 
-const issuePass = (slug, userId) => jwt.sign({ typ: 'app', app: slug, sub: String(userId) }, secret(), { expiresIn: PASS_TTL });
+const issuePass = (slug, userId) => jwt.sign({ typ: 'app', app: slug, sub: String(userId) }, secret(), { algorithm: ALGORITHM, expiresIn: PASS_TTL });
 const readPass = (token, slug) => {
     try {
-        const p = jwt.verify(token, secret());
+        const p = jwt.verify(token, secret(), { algorithms: [ALGORITHM] });
         return p.typ === 'app' && p.app === slug ? p : null;
     } catch { return null; }
 };

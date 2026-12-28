@@ -2,12 +2,11 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 const User = require('../models/User');
 const auth = require('../middleware/auth');
+const { signSession } = require('../utils/tokens');
 
-const TOKEN_TTL_SECONDS = 36000; // 10 hours
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,30}$/;
 
@@ -19,8 +18,6 @@ const authLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false
 });
-
-const signToken = (userId) => jwt.sign({ user: { id: userId } }, process.env.JWT_SECRET, { expiresIn: TOKEN_TTL_SECONDS });
 
 router.get('/', auth, async (req, res) => {
     try {
@@ -58,7 +55,7 @@ router.post('/register', authLimiter, async (req, res) => {
         const user = new User({ username, email, password });
         await user.save();
 
-        res.json({ token: signToken(user.id) });
+        res.json({ token: signSession(user.id) });
     } catch (err) {
         // Unique index race: two sign-ups with the same email/username at once
         if (err.code === 11000) return res.status(400).json({ msg: 'Email or username already in use' });
@@ -93,7 +90,7 @@ router.post('/login', authLimiter, async (req, res) => {
             return res.status(400).json({ msg: 'Invalid Credentials' });
         }
 
-        res.json({ token: signToken(user.id) });
+        res.json({ token: signSession(user.id) });
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server error');

@@ -1,6 +1,5 @@
 // realtime/index.js — everything that runs over Socket.IO: rooms, chat, voice signaling, battles
 // and collaborative editing.
-const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 
 const Message = require('../models/Message');
@@ -9,6 +8,7 @@ const Room = require('../models/Room');
 const File = require('../models/File');
 const Notification = require('../models/Notification');
 const { resolveMentions } = require('../utils/mentions');
+const { readSession } = require('../utils/tokens');
 const { allowedOrigins } = require('../utils/origins');
 const { getProjectAccess, isRoomMember, isValidId, idEquals } = require('../utils/access');
 const mediasoupManager = require('../mediasoup/mediasoupManager');
@@ -42,13 +42,8 @@ const createRealtime = (server) => {
     io.use((socket, next) => {
         const token = socket.handshake.auth?.token;
         if (!token) return next(new Error('Authentication required'));
-        try {
-            const decoded = jwt.verify(token, process.env.JWT_SECRET);
-            socket.userId = decoded.user.id;
-            next();
-        } catch (err) {
-            next(new Error('Invalid token'));
-        }
+        socket.userId = readSession(token);
+        next(socket.userId ? undefined : new Error('Invalid token'));
     });
 
     // Socket.IO acks are optional on the client side — never call an undefined callback.

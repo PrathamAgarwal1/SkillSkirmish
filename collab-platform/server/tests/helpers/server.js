@@ -37,10 +37,9 @@ const startServer = async () => {
         /** Creates an account straight in the database: { id, username, token } */
         async user(name = `user${++users}`) {
             const User = require('../../models/User');
-            const jwt = require('jsonwebtoken');
+            const { signSession } = require('../../utils/tokens');
             const doc = await User.create({ username: name, email: `${name}@example.test` });
-            const token = jwt.sign({ user: { id: doc.id } }, process.env.JWT_SECRET, { expiresIn: '1h' });
-            return { id: doc.id, username: name, token };
+            return { id: doc.id, username: name, token: signSession(doc.id) };
         },
         /** A room owned by `owner`, with one empty project in it. */
         async project(owner, members = []) {

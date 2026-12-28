@@ -1,7 +1,7 @@
 // routes/gallery.js — the public gallery of published apps: browse, like, and fork into your own room.
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
+const { readSession } = require('../utils/tokens');
 const mongoose = require('mongoose');
 const auth = require('../middleware/auth');
 const Deployment = require('../models/Deployment');
@@ -19,11 +19,7 @@ const MAX_FORK_FILES = 5000;
 const SLUG_RE = /^[a-z0-9-]{1,63}$/;
 
 // Browsing is public; when a valid token is sent we also report which apps you've liked
-const optionalUser = (req) => {
-    const token = req.header('x-auth-token');
-    if (!token) return null;
-    try { return jwt.verify(token, process.env.JWT_SECRET).user.id; } catch { return null; }
-};
+const optionalUser = (req) => readSession(req.header('x-auth-token'));
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

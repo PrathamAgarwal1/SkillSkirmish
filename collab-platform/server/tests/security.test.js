@@ -28,3 +28,24 @@ describe('start-up settings', () => {
         assert.deepEqual([dev.errors.length, dev.warnings.length], [0, 1]);
     });
 });
+
+describe('session tokens', () => {
+    process.env.JWT_SECRET = 'test-only-secret-that-is-long-enough';
+    const jwt = require('jsonwebtoken');
+    const { signSession, verifySession, readSession } = require('../utils/tokens');
+    const user = { user: { id: 'u1' } };
+
+    test('round trip', () => assert.equal(verifySession(signSession('u1')), 'u1'));
+
+    test('refuses tokens that choose another algorithm, or none', () => {
+        assert.throws(() => verifySession(jwt.sign(user, process.env.JWT_SECRET, { algorithm: 'HS512' })), /invalid algorithm/);
+        assert.throws(() => verifySession(jwt.sign(user, '', { algorithm: 'none' })));
+    });
+
+    test('refuses expired tokens, and passes made for one deployed app', () => {
+        assert.throws(() => verifySession(jwt.sign(user, process.env.JWT_SECRET, { expiresIn: -1 })), /expired/);
+        assert.throws(() => verifySession(jwt.sign({ typ: 'app', app: 'demo', sub: 'u1' }, process.env.JWT_SECRET)), /Not a session/);
+        assert.equal(readSession('garbage'), null);
+        assert.equal(readSession(undefined), null);
+    });
+});
