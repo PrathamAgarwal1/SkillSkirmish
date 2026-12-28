@@ -20,7 +20,7 @@ const createApp = () => {
             if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
             return callback(new Error('The CORS policy for this site does not allow access from the specified Origin.'), false);
         },
-        methods: ['GET', 'POST', 'PUT', 'DELETE'],
+        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
         credentials: true
     };
 

@@ -173,7 +173,7 @@ router.get('/recommend', auth, async (req, res) => {
 
 // ─── Voice channels (Discord-style; live presence is in voice/voiceManager.js) ───
 
-const cleanChannelName = (name) => (typeof name === 'string' ? name.replace(/s+/g, ' ').trim().slice(0, 40) : '');
+const cleanChannelName = (name) => (typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 40) : '');
 const cleanLimit = (v) => Math.max(0, Math.min(99, parseInt(v, 10) || 0));
 
 // @route   GET api/rooms/:id/voice

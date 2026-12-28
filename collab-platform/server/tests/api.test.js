@@ -44,6 +44,19 @@ describe('project files', () => {
     });
 });
 
+describe('voice channels', () => {
+    test('names keep their letters, and the website may rename them', async () => {
+        const owner = await s.user();
+        const { roomId } = await s.project(owner);
+        const made = await s.api.post(`/api/rooms/${roomId}/voice-channels`).set('x-auth-token', owner.token).send({ name: '  Class   discussions ' });
+        assert.ok(made.body.channels.some(c => c.name === 'Class discussions'), JSON.stringify(made.body));
+
+        const preflight = await s.api.options(`/api/rooms/${roomId}/voice-channels/x`)
+            .set('Origin', 'http://localhost:5173').set('Access-Control-Request-Method', 'PATCH');
+        assert.match(preflight.headers['access-control-allow-methods'], /PATCH/);
+    });
+});
+
 describe('sockets', () => {
     test('a socket without a valid token cannot connect', async () => {
         await assert.rejects(s.socket('nonsense'), /Invalid token/);
