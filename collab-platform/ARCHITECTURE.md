@@ -38,15 +38,15 @@ Sometimes an api server needs the live one. For example, an AI fix changes a fil
 
 ### What limits it
 
-**The live server is one process, so it is the limit.** Measured on a laptop: 600 edits per second from people in the same file, with 95% arriving within 11 ms. Someone typing sends at most 20 small groups of edits a second.
+**The live server is one process, so it is the limit.** Measured on a laptop with 10 people typing in the same file: about 65 edits a second come in, about 600 copies go out, and 95% arrive within 11 ms. That is not its maximum, which nobody has measured yet. The number of copies grows with the square of the people in one file, so one very busy file costs more than many quiet ones.
 
-The next step would be several live servers, with every project on exactly one of them: Caddy can pick the server from a hash of the project's id. It isn't built, because one server is enough until there are hundreds of people typing at once, and it would make voice rooms and battles harder too.
+The next step would be several live servers, with every project on exactly one of them: Caddy can pick the server from a hash of the project's id. It isn't built, because nothing shows yet that one server is too small, and it would make voice rooms and battles harder too. Watch `nodejs_eventloop_lag_p99_seconds` of the live server to know when it is time.
 
 ## Live editing
 
 Files use [Yjs](https://yjs.dev), a CRDT: every change can be merged in any order and everyone ends up with the same text, so nobody waits for a lock.
 
-1. The browser changes its own copy right away and collects changes for up to 50 ms.
+1. The browser changes its own copy right away and collects changes for up to 40 ms.
 2. The group goes to the live server as a few bytes, not as the whole file.
 3. The live server merges it and passes it on.
 4. Open files are saved to MongoDB every 30 seconds, when the last person leaves, and before the server stops.
