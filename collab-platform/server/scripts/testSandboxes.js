@@ -1,6 +1,6 @@
-// Runs a real project of each compiled language in its Docker sandbox: build the image, run the
-// template like the ▶ Run button does, and deploy it if it's a server. Needs Docker, but no database.
-// Usage: npm run sandbox:test            -> go, rust, cpp and java
+// Runs a real project of each compiled language, and a web page with a Python API, in its Docker
+// sandbox: build the image, run the template like the ▶ Run button does, and deploy it if it's a server. Needs Docker, but no database.
+// Usage: npm run sandbox:test            -> go, rust, cpp, java and fullstack
 //        npm run sandbox:test -- go rust -> only those
 const fs = require('fs');
 const http = require('http');
@@ -13,8 +13,24 @@ const { TEMPLATES } = require('../sandbox/templates');
 
 const template = (type) => Object.fromEntries(TEMPLATES[type].map(f => [f.path, f.content]));
 
+const FRONT_END = (apiPort) => ({
+    'frontend/package.json': '{"private":true,"type":"module","devDependencies":{"vite":"^6.0.0"}}',
+    'frontend/index.html': '<h1>page</h1>',
+    'frontend/vite.config.js': `export default { server: { proxy: { '/api': 'http://127.0.0.1:${apiPort}' } } }`
+});
+
 // `prompt`: must show up before `input` is sent. `page`: [path, text] the web server must answer with.
 const CASES = {
+    fullstack: [
+        {
+            name: 'Vite page with a FastAPI back end',
+            files: {
+                ...FRONT_END(8000), 'backend/requirements.txt': 'fastapi\nuvicorn\n',
+                'backend/main.py': 'from fastapi import FastAPI\napp = FastAPI()\n\n@app.get("/api/hello")\ndef hello():\n    return {"message": "hi from python"}\n'
+            },
+            page: ['/api/hello', 'hi from python']
+        }
+    ],
     go: [{ name: 'Go API template', files: template('Go API'), page: ['/api/todos', 'Learn Go'] }],
     rust: [
         { name: 'Rust template', files: template('Rust Program'), output: 'is 18' },
@@ -88,18 +104,18 @@ async function runCase(envId, testCase, index) {
         if (config.env !== envId) throw new Error(`Detected as ${config.env}`);
 
         const port = await driver.ensureWorkspace(projectId, envId, dir);
-        const exec = (cmd) => {
+        const exec = (cmd, cwd) => {
             const state = { code: null };
-            state.handle = driver.exec({ projectId, execId: `t${Date.now()}`, cmd: withPort(cmd), env, onData: (d) => { output += d; }, onExit: (code) => { state.code = code; } });
+            state.handle = driver.exec({ projectId, execId: `t${Date.now()}`, cmd: withPort(cmd), cwd, env, onData: (d) => { output += d; }, onExit: (code) => { state.code = code; } });
             return state;
         };
         for (const step of config.install) {
-            const run = exec(step.cmd);
+            const run = exec(step.cmd, step.dir);
             await until(() => run.code !== null, step.cmd);
             if (run.code !== 0) throw new Error(`${step.cmd} exited with ${run.code}`);
         }
 
-        const run = exec(config.targets[0].cmd);
+        const run = exec(config.targets[0].cmd, config.root);
         const failed = () => { if (run.code) throw new Error(`exited with ${run.code}`); };
         if (testCase.page) {
             await until(async () => { failed(); return (await fetchText(port, testCase.page[0]))?.includes(testCase.page[1]); }, 'the preview should answer');
