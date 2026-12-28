@@ -3,7 +3,8 @@
 FROM node:22-bookworm-slim AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+# Without install scripts: they would only build mediasoup's worker, which peer-to-peer calls don't need
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:22-bookworm-slim
 ENV NODE_ENV=production PORT=5000 SANDBOX_DRIVER=browser PROJECTS_DIR=/data/projects DEPLOY_DIR=/data/deployments

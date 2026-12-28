@@ -14,6 +14,10 @@ SkillSkirmish combines a powerful IDE, real-time video/audio communication, coll
 - **⚡ Sandboxed Code Execution**: Every run, terminal command and package install happens in a locked-down Docker container. Environments: Node.js 22, Python 3.12, Machine Learning (Jupyter, pandas, scikit-learn, PyTorch, Kaggle CLI), Go, Rust, C/C++ (GCC, CMake) and Java 21 (Maven, Gradle). A project with a front end and a back end in separate folders (such as React + FastAPI) runs both together. Without Docker, JavaScript, Python, C and C++ run in the browser.
 - **🌐 Live Browser Preview**: Web apps open in a built-in browser with back/forward, device sizes, and console output streamed into the IDE.
 - **🚀 One-Click Deploy**: Publish any project to `https://<name>.apps.<your-domain>`, with versions, rollback, and encrypted environment variables.
+- **🧪 Tests in the IDE**: Finds and runs the tests of Node.js, Vitest, Jest, pytest, Go and Rust projects, and lists each result with a link to the line that failed.
+- **✨ Fix with AI**: For a run or test that failed, shows the change it would make side by side. Nothing changes until you apply it.
+- **🕘 History**: Every save and every run is kept, with who did it. Go back to an earlier version of a file, or start an earlier run again.
+- **🔎 Search**: Open any file with Ctrl+P, and find text in the whole project with Ctrl+Shift+F.
 - **🧩 Project Templates**: React, MERN, Next.js, Node API, Express + EJS, Vanilla Web, FastAPI, Python Script, Machine Learning (Jupyter + Streamlit) and Android (Expo / React Native).
 - **🏆 Matchmaking & Competitive Coding**: Challenge peers, improve your algorithmic skills, and dynamically adjust your rating based on performance.
 - **📁 Project & Room Management**: Organize your codebases into distinct projects and invite friends to collaborative real-time rooms.
@@ -102,7 +106,9 @@ Run the server tests with `npm test` in `/server`.
 - **Free:** Vercel (client) + Render (API) + MongoDB Atlas. Code runs in each user's browser: WebContainers for JavaScript, Pyodide for Python and notebooks, stlite for Streamlit. `render.yaml` sets up the API in one click.
 - **Full:** a VPS with Docker for server-side sandboxes, PyTorch/JupyterLab, and hosting of server apps.
 
-[DEPLOYMENT.md](DEPLOYMENT.md) has step-by-step guides for both and what each one supports.
+- **One machine, ready to scale:** `deploy/compose.yml` starts Caddy, several API servers, the live server, MongoDB, Redis and monitoring.
+
+[DEPLOYMENT.md](DEPLOYMENT.md) has step-by-step guides and what each one supports. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it is built and why, and [LAUNCH.md](LAUNCH.md) is the checklist and the runbook.
 
 ---
 

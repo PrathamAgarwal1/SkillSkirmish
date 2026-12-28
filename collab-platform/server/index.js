@@ -76,6 +76,8 @@ const startLive = async () => {
         }
     }
 
+    // Only for calls that go through this server. Peer-to-peer calls (the default) don't need it.
+    if ((process.env.CALL_MODE || '').toLowerCase() !== 'sfu') return;
     try {
         await mediasoupManager.createWorker();
         console.log('[mediasoup] Worker ready');

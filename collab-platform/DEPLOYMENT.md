@@ -1,6 +1,6 @@
 # Deploying SkillSkirmish
 
-There are two ways to host SkillSkirmish:
+There are two main ways to host SkillSkirmish, and [a third](#one-machine-with-docker-compose) between them. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it is built, and [LAUNCH.md](LAUNCH.md) has the checklist, updates, backups and what to do when something breaks.
 
 | | **Free** (Vercel + Render + MongoDB Atlas) | **Full** (your own server with Docker) |
 |---|---|---|
@@ -76,6 +76,39 @@ Peer-to-peer sends everyone's stream to everyone, so channels are capped at 10 p
 - **Battles** (CodeGuessr, skill quizzes, dev tasks incl. SQL, debug races, CSS battles, algorithms) never run anyone's code on the server: browsers run solutions on the match's inputs (SQL with sql.js, CSS rendered to pixels) and the server compares the results with its reference answers; CodeGuessr and quiz rounds are scored entirely on the server. Algorithm battles can be solved in Python, JavaScript, C++ or C. C and C++ are compiled in the player's browser with Clang ([YoWASP](https://yowasp.org), about 23 MB from jsDelivr the first time, then cached) and each test runs as a small WebAssembly program.
 - **Assessment and quiz questions** come from a question bank in MongoDB, filled on startup with the hand-written questions. Each person gets questions they haven't seen, close to their level (every question has its own rating that adjusts as people answer it). Questions generated from templates (JavaScript, Python, SQL) cover gaps without AI. When a skill's pool runs low, the server asks the AI for a small batch in the background, checks it (format, duplicates, a second AI pass that must reach the same answer) and tries new questions on a few people before using them widely. `QUESTION_AI_DAILY_CAP` (default 200) limits how many it generates per day. Questions that 3 people report (🚩), or whose stats look wrong, are pulled for review; with `ADMIN_KEY` set, `GET /api/admin/questions/review` lists them and `PATCH /api/admin/questions/<id>` fixes, restores (`{"status":"active"}`) or retires them. `GET /api/admin/questions/stats` shows pool sizes.
 - **Deploys** are built in the browser and uploaded. Vite, CRA, static HTML, Expo web, Next.js with `output: "export"`, Streamlit (served with stlite) and notebooks (rendered with their outputs) can all be published.
+
+---
+
+# One machine with Docker Compose
+
+Everything on one server, in browser mode, set up the way it scales: Caddy (HTTPS and the website), two or more api servers, the live server, MongoDB and Redis. You need Docker, two DNS names that point to the machine (such as `example.com` and `api.example.com`), and open ports 80 and 443.
+
+```bash
+git clone https://github.com/PrathamAgarwal1/SkillSkirmish.git
+cd SkillSkirmish/deploy
+cp .env.example .env                              # fill it in
+docker compose up -d --build --wait
+docker compose up -d --scale api=4 --no-recreate  # more api servers, whenever you need them
+docker compose --profile monitoring up -d         # Prometheus, on http://localhost:9090 of the machine
+```
+
+To try it on your own computer, use `SITE_ADDRESS=http://localhost` and `API_ADDRESS=http://api.localhost`.
+
+The website and the API need **different addresses**. Published projects are served by the API, and on the website's own address their code could read visitors' sign-in tokens.
+
+## Settings for size and monitoring
+
+These work with every kind of hosting. All are optional.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SERVER_ROLE` | `all` | `api` or `live` when the work is split over several servers. Both need `REDIS_URL`. Run one `live`. |
+| `REDIS_URL` | – | Lets servers talk to each other and share the rate-limit counters. Not needed for one server. |
+| `SANDBOX_PARALLEL_STARTS` | `3` | How many projects may start their sandbox at once. The others wait in line. |
+| `MAX_REQUESTS_PER_MINUTE` | `1500` | Per address, for all requests together |
+| `METRICS_TOKEN` | – | Turns on `GET /api/metrics` for Prometheus (`Authorization: Bearer <token>`) |
+| `LOG_FORMAT` | `json` in production | `text` for logs that are easier to read by eye |
+| `LOG_REQUESTS` | – | `1` logs every request, not only those that failed or took over 2 seconds |
 
 ---
 
