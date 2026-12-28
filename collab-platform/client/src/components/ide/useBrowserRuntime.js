@@ -262,12 +262,15 @@ export default function useBrowserRuntime({
             setRunPhase('starting');
             serverReadyOff.current?.();
             serverReadyOff.current = await wc.onServerReady((port, url) => {
+                // With a front end and a back end, both open a port: only the front end is the preview
+                if (target.port && port !== target.port) return;
                 setPreviewUrl(url);
                 setShowBrowserWindow(true);
                 setRunPhase('running');
                 addLog(`✅ Live at ${url}`, 'success');
             });
-            addLog(`🚀 ${target.label}: ${target.cmd}`, 'info');
+            addLog(`🚀 ${target.label}: ${target.display || target.cmd}`, 'info');
+            if (target.note) addLog(`⚠️ ${target.note}`, 'warning');
             const handle = await wc.spawn(target.cmd, { cwd: cfgPlan?.root || '', env: vars, onLine: (l) => addLog(l, 'info') });
             devProc.current = handle;
             if (!target.preview) setRunPhase('running');
