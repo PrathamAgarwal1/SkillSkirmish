@@ -1,6 +1,6 @@
 // battle/CssArena.jsx — recreate the target picture in HTML/CSS; live match %, compare slider.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Editor from '@monaco-editor/react';
+import Editor from '../editor';
 import { useEditorTheme } from '../utils/theme';
 import { socket } from '../socket';
 import { scoreCss, paint, W, H } from './cssRender';

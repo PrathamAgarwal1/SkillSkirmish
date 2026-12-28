@@ -2,7 +2,7 @@
 // saved to the account (follows you to other devices) and to this browser (applies before first paint).
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import { loader } from '@monaco-editor/react';
+import { setEditorTheme } from '../editor/theme';
 import AuthContext from '../context/AuthContext';
 import { apply, resolve, saveLocal, editorThemeFor, isPlainClassic } from './engine';
 import { AppearanceContext, initialAppearance as initial } from './context';
@@ -17,10 +17,7 @@ export function AppearanceProvider({ children }) {
 
     useEffect(() => {
         const st = apply(appearance);
-        loader.init().then((monaco) => {
-            monaco.editor.defineTheme('skirmish-custom', editorThemeFor(st));
-            if (custom) monaco.editor.setTheme('skirmish-custom');
-        }).catch(() => {});
+        setEditorTheme(editorThemeFor(st), custom);
     }, [appearance, custom]);
 
     // Signed in: the account's saved look wins (once per user)

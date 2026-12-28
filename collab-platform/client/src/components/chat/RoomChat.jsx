@@ -1,8 +1,7 @@
 // components/chat/RoomChat.jsx — room chat with threads, code snippets (syntax highlighted) and @mentions.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import HighlightedCode from '../common/HighlightedCode';
 import { socket } from '../../socket';
 import './RoomChat.css';
 
@@ -39,14 +38,13 @@ const CodeBlock = ({ lang, code }) => {
                 <span>{lang || 'code'}</span>
                 <button onClick={copy}>{copied ? '✓ Copied' : 'Copy'}</button>
             </div>
-            <SyntaxHighlighter
+            <HighlightedCode
                 language={(lang || 'text').toLowerCase()}
-                style={oneDark}
                 customStyle={{ margin: 0, padding: '8px 10px', fontSize: 12, background: 'var(--gh-0b0f14)', borderRadius: 0 }}
                 codeTagProps={{ style: { fontFamily: "'JetBrains Mono', monospace" } }}
             >
                 {code.replace(/\n$/, '')}
-            </SyntaxHighlighter>
+            </HighlightedCode>
         </div>
     );
 };

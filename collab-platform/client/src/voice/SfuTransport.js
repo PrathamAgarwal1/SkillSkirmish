@@ -3,7 +3,6 @@
 // Each participant uploads its streams once and the server forwards them, so calls scale past the
 // ~8 people peer-to-peer handles well. Needs a server with open UDP ports (a VPS), not free hosting.
 // Same interface as MeshTransport: setTrack / addPeer / removePeer / close + onTrack / onPeerInfo.
-import { Device } from 'mediasoup-client';
 
 const request = (socket, event, payload) => new Promise((resolve, reject) => {
     socket.emit(event, payload, (res) => (res && res.error ? reject(new Error(res.error)) : resolve(res)));
@@ -32,6 +31,7 @@ export default class SfuTransport {
     async start() {
         const roomId = this.channelId;
         const { rtpCapabilities } = await request(this.socket, 'ms-joinRoom', { roomId });
+        const { Device } = await import('mediasoup-client'); // only calls on such a server need it
         this.device = new Device();
         await this.device.load({ routerRtpCapabilities: rtpCapabilities });
 

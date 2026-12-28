@@ -1,6 +1,6 @@
 // battle/CodeArena.jsx — dev tasks, debug races and algorithm battles: statement, editor, tests.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Editor from '@monaco-editor/react';
+import Editor from '../editor';
 import { useEditorTheme } from '../utils/theme';
 import ReactMarkdown from 'react-markdown';
 import { socket } from '../socket';

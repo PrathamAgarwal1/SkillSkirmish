@@ -26,4 +26,9 @@ export default defineConfig([
       'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
     },
   },
+  {
+    // These run in Node, not in the browser
+    files: ['*.config.js', 'scripts/**', 'tests/**'],
+    languageOptions: { globals: globals.node },
+  },
 ])

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import Editor from '@monaco-editor/react';
+import Editor from '../../editor';
 import { useEditorTheme } from '../../utils/theme';
 import * as Y from 'yjs';
 import { MonacoBinding } from 'y-monaco';

@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import HighlightedCode from '../common/HighlightedCode';
 
 const MessageBubble = ({ role, content }) => {
     return (
@@ -70,9 +69,8 @@ const CodeBlock = ({ language, code }) => {
                     {copied ? '✓ Copied' : '📋 Copy'}
                 </button>
             </div>
-            <SyntaxHighlighter
+            <HighlightedCode
                 language={language || 'text'}
-                style={oneDark}
                 customStyle={{
                     margin: 0,
                     padding: '14px 16px',
@@ -84,7 +82,7 @@ const CodeBlock = ({ language, code }) => {
                 wrapLongLines
             >
                 {code}
-            </SyntaxHighlighter>
+            </HighlightedCode>
         </div>
     );
 };
