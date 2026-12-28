@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Editor from '../../editor';
 import { useEditorTheme } from '../../utils/theme';
 import * as Y from 'yjs';
@@ -37,7 +37,6 @@ const CodeEditorWindow = ({
     const isCollabActiveRef = useRef(false);
     const prevFileIdRef = useRef(null);
     const remoteCursorsRef = useRef(new Map()); // socketId -> decorationIds
-    const decorationsRef = useRef([]); // Monaco decoration collection
     const presenceRef = useRef(new Map()); // socketId -> { userId, username, activeFileId } (from the server)
     const cursorStateRef = useRef(new Map()); // socketId -> { cursor, timer } (name-tag fade-out)
     const currentFileIdRef = useRef(null);
@@ -484,7 +483,7 @@ const CodeEditorWindow = ({
             label: '💬 Ask AI about this Code',
             contextMenuGroupId: '9_ai',
             contextMenuOrder: 3,
-            run: (ed) => {
+            run: () => {
                 if (window.__aiSidebar) {
                     window.__aiSidebar.open();
                 }

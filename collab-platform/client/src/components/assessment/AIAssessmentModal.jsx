@@ -10,7 +10,6 @@ const AIAssessmentModal = ({ onClose, userSkills }) => {
   const [selectedSkill, setSelectedSkill] = useState(userSkills && userSkills.length > 0 ? userSkills[0].name : '');
   const [progress, setProgress] = useState({ current: 0, total: 10 });
   const [writtenAnswer, setWrittenAnswer] = useState('');
-  const [questionForRetry, setQuestionForRetry] = useState(null);
   const [assessmentResults, setAssessmentResults] = useState([]);
   const startEloRef = useRef(1200);
 
@@ -43,7 +42,6 @@ const AIAssessmentModal = ({ onClose, userSkills }) => {
     setAssessmentResults([]);
     setCurrentQuestion(null);
     setWrittenAnswer('');
-    setQuestionForRetry(null);
 
     // starting ELO from props
     const skillData = userSkills?.find(s => s.name === selectedSkill);
@@ -51,11 +49,10 @@ const AIAssessmentModal = ({ onClose, userSkills }) => {
 
     try {
       const res = await axios.post('/api/assessment/start', { skill: selectedSkill });
-      const { question, options, type, difficulty, startElo } = res.data;
+      const { question, options, type, difficulty } = res.data;
 
       setChat([{ type: 'bot', text: `Testing ${selectedSkill}. Starting ELO: ${startEloRef.current}. Question 1 of ${progress.total}:` }]);
       setCurrentQuestion({ question, options: options || [], type, difficulty: difficulty || 'Medium' });
-      setQuestionForRetry({ question, options: options || [], type, difficulty });
       setProgress({ current: 1, total: progress.total });
       setSessionState('active');
     } catch (err) {
@@ -91,12 +88,6 @@ const AIAssessmentModal = ({ onClose, userSkills }) => {
           type: nextQuestion.type,
           difficulty: nextQuestion.difficulty || 'Medium'
         });
-        setQuestionForRetry({
-          question: nextQuestion.question,
-          options: nextQuestion.options || [],
-          type: nextQuestion.type,
-          difficulty: nextQuestion.difficulty || 'Medium'
-        });
       } else {
         // No next question — this should not happen unless sessionOver; keep safe
         setCurrentQuestion(null);
@@ -115,7 +106,7 @@ const AIAssessmentModal = ({ onClose, userSkills }) => {
 
     try {
       const res = await axios.post('/api/assessment/submit', { userAnswer: answer });
-      const { scorePercentage, correctAnswer, feedback, eloAfter } = res.data || {};
+      const { scorePercentage, correctAnswer, feedback } = res.data || {};
 
       // Subjective feedback
       if (currentQuestion.type === 'subjective' || currentQuestion.type === 'written') {

@@ -119,7 +119,7 @@ const FileExplorerWindow = ({ files = [], onSelectFile, selectedFile, onCreateFi
         </div>
     );
 
-    const renderFileTree = (items, depth = 0, parentPath = '') => {
+    const renderFileTree = (items, depth = 0) => {
         return items.map((item, idx) => {
             const isFolder = item.type === 'folder';
             const isExpanded = expandedFolders.has(item.path);
@@ -278,7 +278,7 @@ const FileExplorerWindow = ({ files = [], onSelectFile, selectedFile, onCreateFi
                                     {renderInlineInput()}
                                 </div>
                             )}
-                            {item.children && renderFileTree(item.children, depth + 1, item.path)}
+                            {item.children && renderFileTree(item.children, depth + 1)}
                         </div>
                     )}
                 </div>
@@ -320,7 +320,7 @@ const FileExplorerWindow = ({ files = [], onSelectFile, selectedFile, onCreateFi
             try {
                 const content = await file.text();
                 fileList.push({ filePath: relativePath, content, isFolder: false });
-            } catch (err) {
+            } catch {
                 console.warn(`Could not read file: ${relativePath}`);
             }
         }
@@ -345,7 +345,7 @@ const FileExplorerWindow = ({ files = [], onSelectFile, selectedFile, onCreateFi
             try {
                 const content = await file.text();
                 fileList.push({ filePath: file.name, content, isFolder: false });
-            } catch (err) {
+            } catch {
                 console.warn(`Could not read file: ${file.name}`);
             }
         }

@@ -203,7 +203,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         // Listener for File Execution Output - Goes to BOTH Terminal AND Console
         const handleTerminalOutput = (data) => {
             if (!data) return;
-            const { processId, message, type } = data;
+            const { message, type } = data;
             if (message && message.trim()) {
                 addTerminalLog(message, type || 'info');
                 // Also route to Console panel so console.log appears there
@@ -812,13 +812,13 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                         onClick={handleRunFile}
                         disabled={!currentFile || (currentFile.path && !RUNNABLE_EXTS.includes(currentFile.path.split('.').pop())) || !!activeFileProcessId}
                         style={{
-                            background: !!activeFileProcessId ? 'var(--gh-3c3c3c)' : 'var(--gh-d7ba7d)',
-                            color: !!activeFileProcessId ? 'var(--gh-cccccc)' : 'var(--gh-1e1e1e)',
-                            cursor: !!activeFileProcessId ? 'wait' : 'pointer'
+                            background: activeFileProcessId ? 'var(--gh-3c3c3c)' : 'var(--gh-d7ba7d)',
+                            color: activeFileProcessId ? 'var(--gh-cccccc)' : 'var(--gh-1e1e1e)',
+                            cursor: activeFileProcessId ? 'wait' : 'pointer'
                         }}
-                        title={!!activeFileProcessId ? "File is currently running..." : "Run currently selected file (Ctrl+B)"}
+                        title={activeFileProcessId ? "File is currently running..." : "Run currently selected file (Ctrl+B)"}
                     >
-                        {!!activeFileProcessId ? 'Running...' : '▶ Run File'}
+                        {activeFileProcessId ? 'Running...' : '▶ Run File'}
                     </button>
 
                     {/* Stop File Control */}
