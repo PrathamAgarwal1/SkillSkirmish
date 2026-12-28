@@ -129,14 +129,19 @@ async function persistDoc(docKey) {
     const ytext = entry.ydoc.getText('monaco');
     const content = ytext.toString();
 
+    // Cleared before saving: an edit that arrives while the database is busy must mark it again
+    entry.dirty = false;
     try {
         await File.findByIdAndUpdate(fileId, { content });
-        entry.dirty = false;
         console.log(`[collab] Persisted doc ${docKey}`);
     } catch (err) {
+        entry.dirty = true;
         console.error(`[collab] Error persisting doc ${docKey}:`, err.message);
     }
 }
+
+/** Saves every open document that has unsaved edits (before the server stops). */
+const persistAll = () => Promise.all([...activeDocs.keys()].map(persistDoc));
 
 /**
  * Persist and remove a document from memory.
@@ -307,6 +312,7 @@ module.exports = {
     removeUserFromDoc,
     getDocUserCount,
     persistDoc,
+    persistAll,
     removeDoc,
     getDocContent,
     addUserToProject,

@@ -32,6 +32,7 @@ const startServer = async () => {
     return {
         url,
         io,
+        mongoUri: mongo.getUri(),
         api: request(url),
         /** Creates an account straight in the database: { id, username, token } */
         async user(name = `user${++users}`) {
@@ -62,6 +63,7 @@ const startServer = async () => {
         },
         async stop() {
             sockets.forEach(s => s.disconnect());
+            await require('../../services/collabManager').persistAll();
             await io.close();
             await mongoose.disconnect();
             await mongo.stop();

@@ -38,6 +38,13 @@ process.on('unhandledRejection', (reason) => {
     console.error('[process] Unhandled promise rejection:', reason);
 });
 
+require('./utils/lifecycle').stopOnSignal([
+    ['Saving open files', () => require('./services/collabManager').persistAll()],
+    // Also closes the HTTP server. Browsers reconnect on their own, to the next version.
+    ['Closing connections', () => new Promise(resolve => { io.close(() => resolve()); server.closeIdleConnections(); })],
+    ['Closing the database', () => mongoose.disconnect()]
+]);
+
 // Initialize mediasoup worker, then start HTTP server
 const PORT = process.env.PORT || 5000;
 (async () => {
