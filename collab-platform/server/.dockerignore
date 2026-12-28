@@ -1,0 +1,8 @@
+node_modules
+.env*
+backups
+deployments
+projects
+temp_uploads
+tests
+npm-debug.log*

@@ -10,7 +10,10 @@
     "sandbox:build": "node scripts/buildSandboxImages.js",
     "sandbox:test": "node scripts/testSandboxes.js",
     "smoke": "node scripts/smoke.js",
-    "loadtest": "node scripts/loadtest.js"
+    "check:deployment": "node scripts/checkDeployment.js",
+    "loadtest": "node scripts/loadtest.js",
+    "backup": "node scripts/backup.js backup",
+    "restore": "node scripts/backup.js restore"
   },
   "keywords": [],
   "author": "",

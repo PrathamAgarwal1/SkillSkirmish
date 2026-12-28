@@ -1,0 +1,71 @@
+# deploy/Caddyfile — the only thing that faces the internet. It gets the HTTPS certificates, serves
+# the website, and decides which server answers a request.
+#
+# The website and the API need separate addresses: published projects are served by the API under
+# /apps/. On the website's own address, a project's code could read the visitors' sign-in tokens.
+{
+	servers {
+		timeouts {
+			read_header 10s
+		}
+	}
+}
+
+{$SITE_ADDRESS} {
+	root * /srv
+	encode zstd gzip
+
+	header {
+		Cross-Origin-Opener-Policy same-origin
+		Cross-Origin-Embedder-Policy credentialless
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()"
+	}
+	# Built files have a new name whenever they change, so browsers may keep them for good
+	@built path /assets/*
+	header @built Cache-Control "public, max-age=31536000, immutable"
+
+	# A file that is gone must be a 404: with index.html instead, an open tab gets HTML for a script
+	handle @built {
+		file_server
+	}
+	handle {
+		header Cache-Control no-cache
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+{$API_ADDRESS} {
+	@private path /api/metrics /api/metrics/*
+	handle @private {
+		respond 404
+	}
+
+	# Everything that lives in one server's memory. The list is the routes marked `liveOnly` in app.js.
+	@live path /socket.io/* /api/execute /api/execute/* /api/deployments /api/deployments/* /api/battles /api/battles/*
+	handle @live {
+		reverse_proxy live:5000 {
+			# Follows one request through the logs of all servers. The server repeats it in its answer.
+			header_up X-Request-Id {http.request.uuid}
+			# While it restarts, requests wait instead of failing
+			lb_try_duration 15s
+		}
+	}
+
+	# Everything else: any of the api servers
+	handle {
+		reverse_proxy {
+			dynamic a api 5000 {
+				refresh 5s
+			}
+			header_up X-Request-Id {http.request.uuid}
+			lb_policy least_conn
+			# One that can't be reached is skipped, and the request goes to another one
+			lb_try_duration 10s
+			fail_duration 10s
+		}
+	}
+}

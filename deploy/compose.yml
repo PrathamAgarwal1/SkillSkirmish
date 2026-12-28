@@ -1,0 +1,137 @@
+# deploy/compose.yml — SkillSkirmish on one machine, set up the way it scales:
+#
+#   browser ── caddy ──┬── website (static files)
+#                      ├── api  ×N   needs only the database
+#                      └── live ×1   sockets, open files, voice, battles
+#                             api and live ── MongoDB, Redis (not reachable from outside)
+#
+#   cp .env.example .env            and fill it in
+#   docker compose up -d --build --wait
+#   docker compose up -d --scale api=4 --no-recreate
+#
+# Users' code runs in their browsers. To run it in Docker sandboxes, see "Full hosting" in DEPLOYMENT.md.
+name: skillskirmish
+
+x-server: &server
+  build: ../collab-platform/server
+  image: skillskirmish-server
+  restart: unless-stopped
+  init: true
+  # Longer than the server's own deadline for saving open files (10 s)
+  stop_grace_period: 20s
+  # A break-in could change neither the code nor the system
+  read_only: true
+  tmpfs: [/tmp, "/app/temp_uploads:uid=1000,gid=1000,size=512m"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes: ["projects:/data"]
+  networks: [web, data]
+  depends_on:
+    mongo: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  logging: &logging
+    options: { max-size: 20m, max-file: "5" }
+
+x-environment: &environment
+  MONGO_URI: mongodb://skillskirmish:${MONGO_PASSWORD:?set MONGO_PASSWORD in .env}@mongo:27017/skillskirmish?authSource=admin
+  REDIS_URL: redis://redis:6379
+  CLIENT_URL: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+  SECRETS_KEY: ${SECRETS_KEY:?set SECRETS_KEY in .env}
+  ADMIN_KEY: ${ADMIN_KEY:-}
+  METRICS_TOKEN: ${METRICS_TOKEN:-}
+  LOG_REQUESTS: ${LOG_REQUESTS:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  AUTH0_DOMAIN: ${AUTH0_DOMAIN:-}
+  AUTH0_CLIENT_ID: ${AUTH0_CLIENT_ID:-}
+  AUTH0_CLIENT_SECRET: ${AUTH0_CLIENT_SECRET:-}
+  AUTH0_CALLBACK_URL: ${API_ADDRESS:?set API_ADDRESS in .env}/api/auth/google/callback
+  CLOUDFLARE_TURN_KEY_ID: ${CLOUDFLARE_TURN_KEY_ID:-}
+  CLOUDFLARE_TURN_API_TOKEN: ${CLOUDFLARE_TURN_API_TOKEN:-}
+
+services:
+  caddy:
+    build:
+      context: ..
+      dockerfile: collab-platform/client/Dockerfile
+      args: { VITE_SERVER_URL: "${API_ADDRESS}" }
+    image: skillskirmish-web
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+      API_ADDRESS: ${API_ADDRESS}
+    volumes: ["caddy:/data"]
+    networks: [web]
+    depends_on:
+      api: { condition: service_healthy }
+      live: { condition: service_healthy }
+    logging: *logging
+
+  api:
+    <<: *server
+    environment: { <<: *environment, SERVER_ROLE: api }
+    deploy: { replicas: 2, resources: { limits: { memory: 768m } } }
+
+  live:
+    <<: *server
+    environment: { <<: *environment, SERVER_ROLE: live }
+    deploy: { resources: { limits: { memory: 1536m } } }
+
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: skillskirmish
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+    volumes: ["mongo:/data/db"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok || quit(1)"]
+      interval: 5s
+      timeout: 10s
+      start_period: 30s
+      retries: 6
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Only messages and counters: nothing that must survive a restart
+    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 128mb, --maxmemory-policy, volatile-ttl]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    logging: *logging
+
+  # docker compose --profile monitoring up -d       then http://localhost:9090 on the server itself
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus:/prometheus
+    secrets: [metrics_token]
+    networks: [web]
+    logging: *logging
+
+secrets:
+  metrics_token: { environment: METRICS_TOKEN }
+
+networks:
+  web:
+  # No way in from outside, and no way out either
+  data: { internal: true }
+
+volumes:
+  mongo:
+  projects:
+  caddy:
+  prometheus:

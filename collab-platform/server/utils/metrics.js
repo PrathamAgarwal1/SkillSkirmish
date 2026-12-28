@@ -31,7 +31,8 @@ const watchLive = (io) => {
     const { queueStats } = require('./projectRunner');
     gauge('ss_sockets', 'People connected (one per browser tab)', () => io.of('/').sockets.size);
     gauge('ss_open_files', 'Files open for live editing', () => collab.getActiveDocs().length);
-    gauge('ss_unsaved_files', 'Open files with changes that are not in the database yet', () => collab.getActiveDocs().filter(d => d.dirty).length);
+    // Saved every 30 s. Much more means that saving doesn't work.
+    gauge('ss_oldest_unsaved_seconds', 'Age of the oldest live edit that is not in the database yet', () => Math.max(0, ...collab.getActiveDocs().map(d => d.unsavedMs)) / 1000);
     gauge('ss_sandbox_starts_waiting', 'Projects waiting in line to start', () => queueStats().waiting);
     gauge('ss_sandbox_starts_active', 'Projects starting right now', () => queueStats().active);
 };

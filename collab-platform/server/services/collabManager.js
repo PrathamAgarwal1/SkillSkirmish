@@ -56,6 +56,7 @@ async function getOrCreateDoc(projectId, fileId, initialContent = '') {
 
     // Mark dirty on any local update (from client sync)
     ydoc.on('update', () => {
+        if (!docEntry.dirty) docEntry.dirtySince = Date.now();
         docEntry.dirty = true;
     });
 
@@ -131,12 +132,14 @@ async function persistDoc(docKey) {
     const content = ytext.toString();
 
     // Cleared before saving: an edit that arrives while the database is busy must mark it again
+    const { dirtySince } = entry;
     entry.dirty = false;
     try {
         await File.findByIdAndUpdate(fileId, { content });
         console.log(`[collab] Persisted doc ${docKey}`);
     } catch (err) {
         entry.dirty = true;
+        entry.dirtySince = dirtySince;
         console.error(`[collab] Error persisting doc ${docKey}:`, err.message);
     }
 }
@@ -290,7 +293,8 @@ function getActiveDocs() {
         result.push({
             docKey,
             userCount: entry.users.size,
-            dirty: entry.dirty
+            dirty: entry.dirty,
+            unsavedMs: entry.dirty ? Date.now() - entry.dirtySince : 0
         });
     }
     return result;

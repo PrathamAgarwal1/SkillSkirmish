@@ -1,0 +1,54 @@
+# When somebody should look. Each one says what people notice and where to start.
+groups:
+  - name: skillskirmish
+    rules:
+      - alert: ServerDown
+        expr: up{job="skillskirmish"} == 0
+        for: 1m
+        annotations:
+          summary: "{{ $labels.role }} server {{ $labels.instance }} does not answer"
+          action: "docker compose ps, then docker compose logs --tail 100 {{ $labels.role }}"
+
+      - alert: NoLiveServer
+        expr: absent(up{job="skillskirmish", role="live"} == 1)
+        for: 1m
+        annotations:
+          summary: "Nobody can edit together, chat, call or battle"
+          action: "docker compose up -d live, then look at its logs"
+
+      - alert: DatabaseDown
+        expr: min(ss_database_up) == 0
+        for: 1m
+        annotations:
+          summary: "A server has lost the database"
+          action: "docker compose logs --tail 100 mongo, and check the free disk space"
+
+      - alert: ManyErrors
+        expr: |
+          sum(rate(http_request_duration_seconds_count{status=~"5.."}[5m]))
+            / sum(rate(http_request_duration_seconds_count[5m])) > 0.02
+          and sum(rate(http_request_duration_seconds_count[5m])) > 0.2
+        for: 5m
+        annotations:
+          summary: "More than 2% of the requests fail"
+          action: "docker compose logs api live | grep '\"level\":\"error\"'"
+
+      - alert: Slow
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{route!~"/api/(ai|execute|deployments|git-proxy).*"}[5m]))) > 1
+        for: 10m
+        annotations:
+          summary: "1 in 20 requests takes longer than a second"
+          action: "Add api servers if the event loop is busy, else look for a slow query in MongoDB"
+
+      - alert: BusyEventLoop
+        expr: nodejs_eventloop_lag_p99_seconds > 0.25
+        for: 5m
+        annotations:
+          summary: "A {{ $labels.role }} server is busy computing and answers late"
+          action: "api: docker compose up -d --scale api=N --no-recreate. live: see 'What limits it' in ARCHITECTURE.md"
+
+      - alert: UnsavedFiles
+        expr: ss_oldest_unsaved_seconds > 120
+        annotations:
+          summary: "Live edits are not reaching the database"
+          action: "Do not restart the live server. Check MongoDB first: the edits are still in memory"

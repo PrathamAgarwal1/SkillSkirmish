@@ -1,0 +1,82 @@
+name: Launch check
+
+# Starts the whole installation from deploy/ like on a real server (2 api servers, 1 live server,
+# MongoDB, Redis, Caddy), and uses it. Publishes nothing.
+on:
+  push:
+    paths: &files
+      - 'deploy/**'
+      - 'collab-platform/*/Dockerfile'
+      - 'collab-platform/server/*.js*'
+      - 'collab-platform/server/config/**'
+      - 'collab-platform/server/scripts/**'
+      - 'collab-platform/server/utils/**'
+      - '.github/workflows/launch-check.yml'
+  pull_request:
+    paths: *files
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launch-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: deploy
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Settings for this test only
+        run: |
+          secret() { openssl rand -hex 32; }
+          cat > .env <<EOF
+          SITE_ADDRESS=http://localhost
+          API_ADDRESS=http://api.localhost
+          MONGO_PASSWORD=$(secret)
+          JWT_SECRET=$(secret)
+          SECRETS_KEY=$(secret)
+          METRICS_TOKEN=$(secret)
+          LOG_REQUESTS=1
+          EOF
+      - run: docker compose --profile monitoring config --quiet
+      - name: Check the alerts
+        run: docker run --rm -v "$PWD/alerts.yml:/alerts.yml:ro" --entrypoint promtool prom/prometheus:v3.5.0 check rules /alerts.yml
+      - run: docker compose --profile monitoring up -d --build --wait --wait-timeout 300
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: collab-platform/server
+      - name: Use it like two people would
+        run: npm run check:deployment -- http://api.localhost
+        working-directory: collab-platform/server
+      - run: npm run smoke -- http://api.localhost --client http://localhost
+        working-directory: collab-platform/server
+      - name: Both api servers did some of the work
+        run: |
+          for i in $(seq 20); do curl -sf -o /dev/null http://api.localhost/api/gallery; done
+          docker compose logs api | grep '\[http\]' | cut -d'|' -f1 | sort | uniq -c | tee /dev/stderr | wc -l | grep -qx 2
+      - name: Prometheus reaches all three servers
+        run: |
+          for i in $(seq 30); do
+            up=$(curl -s 'http://localhost:9090/api/v1/query?query=sum(up)' | jq -r '.data.result[0].value[1] // 0')
+            [ "$up" = 3 ] && exit 0; sleep 2
+          done
+          echo "only $up of 3"; exit 1
+      - name: Back up, and restore into a new database
+        run: |
+          docker compose exec -T api node scripts/backup.js backup /tmp/check.jsonl.gz
+          docker compose exec -T api sh -c 'MONGO_URI=$(echo "$MONGO_URI" | sed "s#/skillskirmish?#/restored?#") node scripts/backup.js restore /tmp/check.jsonl.gz'
+      - name: Nobody notices when an api server stops
+        run: |
+          ( for i in $(seq 60); do curl -s -o /dev/null -w '%{http_code}\n' http://api.localhost/api/gallery; sleep 0.1; done ) > codes.txt &
+          sleep 1; docker stop "$(docker compose ps -q api | head -1)"; wait
+          sort codes.txt | uniq -c; test "$(sort -u codes.txt)" = 200
+      - if: failure()
+        run: docker compose ps -a; docker compose logs --tail 80
