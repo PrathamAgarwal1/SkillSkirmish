@@ -14,6 +14,7 @@ const User = require('../models/User');
 const { ALGORITHM } = require('../utils/tokens');
 const { getProjectAccess } = require('../utils/access');
 const { areFriends } = require('../utils/friends');
+const { blockReason } = require('../utils/blocked');
 
 const PARAM = 'ss_access';
 const PASS_TTL = '8h';
@@ -26,7 +27,7 @@ const secret = () => process.env.JWT_SECRET;
 async function canView(dep, userId) {
     const visibility = dep.visibility || 'public';
     if (visibility === 'public') return true;
-    if (!userId) return false;
+    if (!userId || await blockReason(userId) !== null) return false;
     if (await getProjectAccess(String(dep.project), String(userId))) return true;
     return visibility === 'friends' && !!dep.visibilityOwner && await areFriends(dep.visibilityOwner, userId);
 }

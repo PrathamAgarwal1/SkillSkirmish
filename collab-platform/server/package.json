@@ -12,6 +12,7 @@
     "smoke": "node scripts/smoke.js",
     "check:deployment": "node scripts/checkDeployment.js",
     "loadtest": "node scripts/loadtest.js",
+    "admin": "node scripts/admin.js",
     "backup": "node scripts/backup.js backup",
     "restore": "node scripts/backup.js restore"
   },

@@ -6,6 +6,7 @@ const router = express.Router();
 const axios = require('axios');
 const { signSession } = require('../utils/tokens');
 const User = require('../models/User');
+const { blockReason, blockedMessage } = require('../utils/blocked');
 const { isAllowedOrigin, originOf } = require('../utils/origins');
 
 // The site that started the sign-in travels through Auth0 in the OAuth "state" parameter, so the
@@ -152,6 +153,9 @@ router.get('/callback', async (req, res) => {
 
             await user.save();
         }
+
+        const reason = await blockReason(user.id);
+        if (reason !== null) return res.redirect(`${front}/#/login?error=${encodeURIComponent(blockedMessage(reason))}`);
 
         // ----- Step 4: Generate JWT (same format as existing auth) -----
         const token = signSession(user.id);

@@ -92,6 +92,9 @@ router.put('/:projectId/visibility', auth, requireProjectAccess(fromParams), han
 // Delete the deployment completely: every version and file, and its URL
 router.delete('/:projectId', auth, requireProjectAccess(fromParams), handle(async (req, res) => {
     if (deployService.isBuilding(req.params.projectId)) return res.status(409).json({ success: false, message: 'Wait for the current deploy to finish' });
+    // Otherwise it could be published again right away, with a new address
+    const current = await deployService.getDeployment(req.params.projectId);
+    if (current?.takenDown) return res.status(403).json({ success: false, message: 'This app was taken down, so it can only be deleted together with its project.' });
     await deployService.destroyDeployment(req.params.projectId);
     res.json({ success: true, deployment: null });
 }));

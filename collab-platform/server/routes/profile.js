@@ -91,7 +91,7 @@ router.get('/user/:user_id/summary', auth, async (req, res) => {
             User.findById(id).select('battle createdAt').lean(),
             Battle.find({ 'players.user': id, mode: { $in: ['ranked', 'friend'] } }).sort({ endedAt: -1 }).limit(8).select('-players.code').lean(),
             Friendship.countDocuments({ users: id, status: 'accepted' }),
-            Deployment.find({ 'gallery.listed': true, 'gallery.listedBy': id, status: 'live', visibility: { $in: [null, 'public'] } })
+            Deployment.find({ 'gallery.listed': true, 'gallery.listedBy': id, status: 'live', 'takenDown.at': null, visibility: { $in: [null, 'public'] } })
                 .sort({ 'gallery.listedAt': -1 }).limit(6).select('slug project gallery views likes forks').lean()
         ]);
         if (!user) return res.status(404).json({ msg: 'Profile not found' });

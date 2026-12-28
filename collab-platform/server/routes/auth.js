@@ -6,6 +6,7 @@ const User = require('../models/User');
 const auth = require('../middleware/auth');
 const limits = require('../middleware/limits');
 const { signSession } = require('../utils/tokens');
+const { blockReason, blockedMessage } = require('../utils/blocked');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,30}$/;
@@ -13,7 +14,7 @@ const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,30}$/;
 router.get('/', auth, async (req, res) => {
     try {
         // req.user.id is attached by the auth middleware
-        const user = await User.findById(req.user.id).select('-password -auth0Sub');
+        const user = await User.findById(req.user.id).select('-password -auth0Sub +isAdmin');
         if (!user) return res.status(401).json({ msg: 'User no longer exists' });
         res.json(user);
     } catch (err) {
@@ -80,6 +81,9 @@ router.post('/login', limits.loginPerIp, limits.loginPerAccount, async (req, res
         if (!isMatch) {
             return res.status(400).json({ msg: 'Invalid Credentials' });
         }
+        // Only after the right password: others shouldn't learn that the account is blocked
+        const reason = await blockReason(user.id);
+        if (reason !== null) return res.status(403).json({ msg: blockedMessage(reason), blocked: true });
 
         res.json({ token: signSession(user.id) });
     } catch (err) {

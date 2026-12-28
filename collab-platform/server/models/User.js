@@ -119,8 +119,19 @@ const UserSchema = new mongoose.Schema({
     },
     // Look and feel chosen on the Appearance page (utils/appearance.js validates it). Only ever
     // sent to the user themselves.
-    appearance: { type: Schema.Types.Mixed, default: null }
+    appearance: { type: Schema.Types.Mixed, default: null },
+
+    // --- MODERATION (services/moderation.js) --- left out of every answer unless asked for
+    isAdmin: { type: Boolean, select: false },
+    blocked: {
+        type: new Schema({ at: Date, reason: String, by: { type: Schema.Types.ObjectId, ref: 'User' } }, { _id: false }),
+        select: false
+    }
 }, { timestamps: true });
+
+// Every server reads the list of blocked accounts every few seconds (utils/blocked.js)
+UserSchema.index({ 'blocked.at': 1 }, { partialFilterExpression: { 'blocked.at': { $exists: true } } });
+UserSchema.index({ isAdmin: 1 }, { partialFilterExpression: { isAdmin: true } });
 
 UserSchema.pre('save', async function (next) {
     // Only hash password if it exists and has been modified

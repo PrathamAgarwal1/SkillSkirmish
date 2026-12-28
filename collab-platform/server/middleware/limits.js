@@ -57,6 +57,7 @@ const download = limit({ name: 'download', windowMs: 10 * MINUTE, max: 15, messa
 const publish = limit({ name: 'publish', windowMs: 10 * MINUTE, max: 20, message: 'Too many deploys. Please wait a few minutes.' });
 const aiChat = limit({ name: 'ai-chat', max: 30, message: 'Too many requests. Please wait a moment before trying again.' });
 const aiComplete = limit({ name: 'ai-complete', max: 60, message: 'Autocomplete rate limit reached. Please slow down.' });
+const report = limit({ name: 'report', windowMs: 60 * MINUTE, max: 10, message: 'Thank you, that is a lot of reports. Please try again in an hour.' });
 const git = limit({ name: 'git', windowMs: 15 * MINUTE, max: 400, message: 'Too many git requests. Please wait a few minutes.' });
 
-module.exports = { limit, byUser, byIp, loginPerAccount, loginPerIp, register, everything, run, search, upload, download, publish, aiChat, aiComplete, git };
+module.exports = { limit, byUser, byIp, loginPerAccount, loginPerIp, register, everything, run, search, upload, download, publish, aiChat, aiComplete, report, git };

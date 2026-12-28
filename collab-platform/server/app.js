@@ -69,6 +69,7 @@ const createApp = () => {
     app.use('/api/rooms', require('./routes/rooms'));
     app.use('/api/projects', require('./routes/projects'));
     app.use('/api/admin', require('./routes/admin'));
+    app.use('/api/moderation', require('./routes/moderation'));
     app.use('/api/notifications', require('./routes/notifications'));
     app.use('/api/files', require('./routes/files'));
     app.use('/api/runs', require('./routes/runs'));

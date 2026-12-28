@@ -22,6 +22,8 @@ const handlers = {
         return result.content;
     },
     'project:stop': (id) => require('./projectRunner').stopAllForProject(id),
+    'deployment:halt': (id) => require('../services/deployService').halt(id),
+    'deployment:resume': (id) => require('../services/deployService').resume(id),
     'deployment:destroy': (id) => require('../services/deployService').destroyDeployment(id),
     'voice:state': (roomId) => require('../voice/voiceManager').roomState(roomId),
     /** The room's channels were edited in the database: reload them and tell everyone in the room */

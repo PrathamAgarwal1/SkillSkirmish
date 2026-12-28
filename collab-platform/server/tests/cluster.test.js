@@ -88,6 +88,25 @@ describe('several servers', () => {
         await assert.rejects(nextEvent(socket, 'connect', 700));
     });
 
+    test('a block on one api server closes connections on the live one, and soon counts everywhere', async () => {
+        const [admin, user] = [await s.user(), await s.user()];
+        await require('../models/User').updateOne({ _id: admin.id }, { isAdmin: true });
+        const socket = await socketFor(user);
+        const mine = (server) => request(server.url).get('/api/rooms/myrooms').set('x-auth-token', user.token);
+        assert.equal((await mine(apis[1])).status, 200);
+
+        const told = nextEvent(socket, 'account-blocked');
+        const closed = nextEvent(socket, 'disconnect');
+        assert.equal((await post(apis[0], `/api/moderation/users/${user.id}/block`, admin, { reason: 'spam' })).status, 200);
+        assert.equal((await told).reason, 'spam');
+        await closed;
+        assert.equal((await mine(apis[0])).status, 401);
+        for (const deadline = Date.now() + 11000; (await mine(apis[1])).status !== 401;) {
+            assert.ok(Date.now() < deadline, 'the other server still lets them in');
+            await new Promise(r => setTimeout(r, 250));
+        }
+    });
+
     test('without the live server: an honest error for what needs it, and the rest works', async () => {
         const owner = await s.user();
         const { projectId } = await s.project(owner);

@@ -42,13 +42,13 @@ router.get('/', async (req, res) => {
         const friendIds = scope === 'friends' ? (await friendIdsOf(userId)).map(id => new mongoose.Types.ObjectId(id)) : [];
         const match = scope === 'friends'
             ? {
-                status: 'live',
+                status: 'live', 'takenDown.at': null,
                 $or: [
                     { 'gallery.listed': true, visibility: { $in: [null, 'public'] }, 'gallery.listedBy': { $in: friendIds } },
                     { visibility: 'friends', visibilityOwner: { $in: friendIds } }
                 ]
             }
-            : { 'gallery.listed': true, status: 'live', visibility: { $in: [null, 'public'] } };
+            : { 'gallery.listed': true, status: 'live', 'takenDown.at': null, visibility: { $in: [null, 'public'] } };
         if (q) {
             const projects = await Project.find({ name: { $regex: escapeRegex(q), $options: 'i' } }).select('_id').limit(500).lean();
             match.$and = [{ $or: [
@@ -106,7 +106,7 @@ router.get('/', async (req, res) => {
 
 const loadListed = async (slug) => {
     if (!SLUG_RE.test(String(slug))) return null;
-    return Deployment.findOne({ slug, 'gallery.listed': true, status: 'live', visibility: { $in: [null, 'public'] } });
+    return Deployment.findOne({ slug, 'gallery.listed': true, status: 'live', 'takenDown.at': null, visibility: { $in: [null, 'public'] } });
 };
 
 // @route POST /api/gallery/:slug/like — toggles your like

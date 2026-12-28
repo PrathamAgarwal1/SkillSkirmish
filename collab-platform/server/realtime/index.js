@@ -10,6 +10,7 @@ const File = require('../models/File');
 const Notification = require('../models/Notification');
 const { resolveMentions } = require('../utils/mentions');
 const { readSession } = require('../utils/tokens');
+const { blockReason, blockedMessage } = require('../utils/blocked');
 const { allowedOrigins } = require('../utils/origins');
 const { getProjectAccess, isRoomMember, isValidId, idEquals } = require('../utils/access');
 const { userRoom, emitToUser, roomPresence } = require('./users');
@@ -50,11 +51,18 @@ const createRealtime = (server, { redis } = {}) => {
 
     // Every socket must present the same JWT the REST API uses. The user id comes from the token,
     // never from event payloads, so clients can't act as someone else.
-    io.use((socket, next) => {
+    io.use(async (socket, next) => {
         const token = socket.handshake.auth?.token;
         if (!token) return next(new Error('Authentication required'));
         socket.userId = readSession(token);
-        next(socket.userId ? undefined : new Error('Invalid token'));
+        if (!socket.userId) return next(new Error('Invalid token'));
+        try {
+            const reason = await blockReason(socket.userId);
+            next(reason === null ? undefined : new Error(blockedMessage(reason)));
+        } catch (err) {
+            console.error('[socket:connect]', err.message);
+            next(new Error('Server error'));
+        }
     });
 
     // Socket.IO acks are optional on the client side — never call an undefined callback.
