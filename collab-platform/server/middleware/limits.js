@@ -46,6 +46,7 @@ const everything = limit({
 
 // Work that costs CPU, disk or bandwidth
 const run = limit({ name: 'run', max: 40, message: 'You are starting programs very quickly. Please wait a moment.' });
+const search = limit({ name: 'search', max: 120, message: 'Too many searches. Please wait a moment.' });
 const upload = limit({ name: 'upload', max: 60, message: 'Too many uploads. Please wait a moment.' });
 const download = limit({ name: 'download', windowMs: 10 * MINUTE, max: 15, message: 'Too many large downloads. Please wait a few minutes.' });
 const publish = limit({ name: 'publish', windowMs: 10 * MINUTE, max: 20, message: 'Too many deploys. Please wait a few minutes.' });
@@ -53,4 +54,4 @@ const aiChat = limit({ name: 'ai-chat', max: 30, message: 'Too many requests. Pl
 const aiComplete = limit({ name: 'ai-complete', max: 60, message: 'Autocomplete rate limit reached. Please slow down.' });
 const git = limit({ name: 'git', windowMs: 15 * MINUTE, max: 400, message: 'Too many git requests. Please wait a few minutes.' });
 
-module.exports = { limit, byUser, byIp, loginPerAccount, loginPerIp, register, everything, run, upload, download, publish, aiChat, aiComplete, git };
+module.exports = { limit, byUser, byIp, loginPerAccount, loginPerIp, register, everything, run, search, upload, download, publish, aiChat, aiComplete, git };

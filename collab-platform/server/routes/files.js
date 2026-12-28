@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const limits = require('../middleware/limits');
+const { searchProject } = require('../utils/textSearch');
 const File = require('../models/File');
 const fs = require('fs');
 const path = require('path');
@@ -78,6 +80,18 @@ router.get('/project/:projectId', auth, requireProjectAccess(req => req.params.p
         res.json(files);
     } catch (err) {
         console.error('Error fetching files:', err);
+        res.status(500).json({ msg: 'Server Error' });
+    }
+});
+
+// Find text in the project's files
+router.get('/project/:projectId/search', auth, limits.search, requireProjectAccess(req => req.params.projectId), async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    if (q.trim().length < 2 || q.length > 200) return res.status(400).json({ msg: 'Search for 2 to 200 characters' });
+    try {
+        res.json(await searchProject(req.params.projectId, q, { matchCase: req.query.case === '1' }));
+    } catch (err) {
+        console.error('Search error:', err.message);
         res.status(500).json({ msg: 'Server Error' });
     }
 });

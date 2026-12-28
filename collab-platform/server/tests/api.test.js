@@ -155,6 +155,38 @@ describe('database', () => {
     });
 });
 
+describe('searching a project', () => {
+    test('finds text with its place, only in projects you may see', async () => {
+        const [owner, stranger] = [await s.user(), await s.user()];
+        const { projectId } = await s.project(owner);
+        await s.api.post('/api/execute/upload-files-json').set('x-auth-token', owner.token).send({
+            projectId,
+            files: [
+                { filePath: 'src/a.js', content: 'let Total = 1;\r\n    total(total);\n' },
+                { filePath: 'src/b.js', content: 'a.*b costs $5\n' },
+                { filePath: 'min.js', content: `${'x'.repeat(5000)}needle${'y'.repeat(5000)}` }
+            ]
+        });
+        const search = (params, user = owner) => s.api.get(`/api/files/project/${projectId}/search`).query(params).set('x-auth-token', user.token);
+
+        const any = (await search({ q: 'total' })).body;
+        assert.equal(any.total, 3);
+        assert.deepEqual(any.files.map(f => f.path), ['src/a.js']);
+        assert.deepEqual(any.files[0].matches[1], { line: 2, column: 5, preview: 'total(total);', at: 0 });
+        assert.equal((await search({ q: 'Total', case: 1 })).body.total, 1);
+
+        // Special characters are just characters
+        assert.deepEqual((await search({ q: 'a.*b costs $' })).body.files.map(f => f.path), ['src/b.js']);
+
+        const [match] = (await search({ q: 'needle' })).body.files[0].matches;
+        assert.ok(match.preview.length <= 160);
+        assert.equal(match.preview.slice(match.at, match.at + 6), 'needle');
+
+        assert.equal((await search({ q: 'x' })).status, 400);
+        assert.equal((await search({ q: 'total' }, stranger)).status, 403);
+    });
+});
+
 describe('project secrets', () => {
     test('are listed by name only, and never sent along with the project', async () => {
         const owner = await s.user();

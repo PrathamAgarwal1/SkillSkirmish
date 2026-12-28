@@ -11,6 +11,7 @@ import NotebookWindow from './NotebookWindow';
 import ApiTesterWindow from './ApiTesterWindow';
 import useBrowserRuntime from './useBrowserRuntime';
 import KaggleImportModal from './KaggleImportModal';
+import GoToPanel from './GoToPanel';
 import { socket } from '../../socket'; // Import the global socket instance
 import './IDEStyles.css';
 
@@ -52,6 +53,8 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     const [selectedTarget, setSelectedTarget] = useState('');
     const [showDeploy, setShowDeploy] = useState(false);
     const [showKaggle, setShowKaggle] = useState(false);
+    const [goTo, setGoTo] = useState(null);       // null | 'files' | 'text': the search window
+    const [reveal, setReveal] = useState(null);   // { path, line, column }: where the editor should jump to
     const activeFileProcessRef = useRef(null);
 
     // Keep only the newest console lines so long-running dev servers don't bog down the UI
@@ -288,6 +291,10 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         const file = res.data.find(f => f.path === filePath);
         if (file) handleSelectFile(file);
     }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+    const openAt = (path, line, column = 1) => {
+        setReveal(line ? { path, line, column } : null);
+        if (path !== currentFile?.path) openFileByPath(path);
+    };
     const rt = useBrowserRuntime({
         enabled: browserMode, projectId, projectName, runConfig,
         addLog, addTerminalLog, setPreviewUrl, setShowBrowserWindow, setRunPhase, setIsProjectRunning,
@@ -297,6 +304,12 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     // Keyboard Shortcuts
     useEffect(() => {
         const handleKeyDown = (e) => {
+            // Ctrl+P: find a file. Ctrl+Shift+F: find text in all files
+            if ((e.ctrlKey || e.metaKey) && (e.shiftKey ? e.code === 'KeyF' : e.code === 'KeyP')) {
+                e.preventDefault();
+                e.stopPropagation();
+                setGoTo(e.shiftKey ? 'text' : 'files');
+            }
             // Ctrl+S or Cmd+S: Save current file
             if ((e.ctrlKey || e.metaKey) && e.key === 's') {
                 e.preventDefault();
@@ -316,8 +329,9 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
             }
         };
 
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        // Before the editor sees the key
+        window.addEventListener('keydown', handleKeyDown, true);
+        return () => window.removeEventListener('keydown', handleKeyDown, true);
     }, [currentFile, fileContent, isDirty, activeFileProcessId]);
 
     // Load files on mount
@@ -843,6 +857,8 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                         <button onClick={() => setShowKaggle(true)} title="Import a Kaggle dataset into data/">📥 Kaggle</button>
                     )}
 
+                    <button onClick={() => setGoTo('text')} title="Find files (Ctrl+P) or text in all files (Ctrl+Shift+F)">🔍 Search</button>
+
                     <button onClick={handleSyncFiles} title={browserMode ? 'Save files created or changed by terminal commands back to the project' : 'Sync files changed inside the sandbox (e.g. notebooks saved in JupyterLab)'}>
                         ⇅ Sync
                     </button>
@@ -931,7 +947,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                     onSaveFile={handleSaveFile}
                     projectId={projectId}
                     user={user}
-                    language="javascript"
+                    reveal={reveal?.path === currentFile?.path ? reveal : null}
                 />
                 )}
 
@@ -987,6 +1003,10 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
 
             {showDeploy && (
                 <DeployPanel projectId={projectId} projectName={projectName} runConfig={runConfig} onClose={() => setShowDeploy(false)} />
+            )}
+
+            {goTo && (
+                <GoToPanel projectId={projectId} files={files} mode={goTo} onMode={setGoTo} onOpen={openAt} onClose={() => setGoTo(null)} />
             )}
 
             {showKaggle && (

@@ -19,7 +19,8 @@ const CodeEditorWindow = ({
     onContentChange,
     onSaveFile,
     projectId = null,
-    user = null
+    user = null,
+    reveal = null // { line, column }: jump there
 }) => {
     const editorTheme = useEditorTheme();
     const [content, setContent] = useState(fileContent);
@@ -68,6 +69,23 @@ const CodeEditorWindow = ({
             socket.off('disconnect', onDisconnect);
         };
     }, []);
+
+    // Jump to a search result or an error. The file's text may arrive after the editor (or be replaced
+    // once live editing starts), so keep trying for a moment.
+    useEffect(() => {
+        const editor = editorRef.current;
+        if (!reveal || !editor || !isEditorMounted) return undefined;
+        const jump = () => {
+            if ((editor.getModel()?.getLineCount() || 0) < reveal.line) return;
+            editor.setPosition({ lineNumber: reveal.line, column: reveal.column || 1 });
+            editor.revealLineInCenter(reveal.line);
+        };
+        jump();
+        editor.focus();
+        const waiting = editor.onDidChangeModelContent((e) => { if (e.isFlush) setTimeout(jump); });
+        const stop = setTimeout(() => waiting.dispose(), 3000);
+        return () => { clearTimeout(stop); waiting.dispose(); };
+    }, [reveal, isEditorMounted]);
 
     // --- WHO'S HERE: presence for this project (names for cursors, avatars, removing stale cursors) ---
     useEffect(() => {
