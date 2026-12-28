@@ -1,23 +1,30 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { socket } from '../../socket';
 import TestList from './TestList';
 import './RunsPanel.css';
 
-/** Runs the project's tests and shows which ones passed. `onRun(suite)` starts them. */
-const TestsPanel = ({ projectId, onRun, onOpen, onClose }) => {
+/** Runs the project's tests and shows which ones passed. `onRun(suite)` starts them. `autoRun`: the id of a suite to run right away. */
+const TestsPanel = ({ projectId, onRun, onOpen, onFix, onClose, autoRun }) => {
     const [suites, setSuites] = useState(null);
     const [suite, setSuite] = useState(null);
     const [run, setRun] = useState(null);
     const [running, setRunning] = useState(false);
     const [error, setError] = useState('');
+    const startRef = useRef(null);
+    const autoStarted = useRef(false);
 
     const show = useCallback((id) => axios.get(`/api/runs/${id}`).then(res => setRun(res.data)).catch(err => setError(err.message)), []);
 
     useEffect(() => {
         axios.get(`/api/execute/tests/${projectId}`).then(({ data }) => {
             setSuites(data.suites);
-            setSuite(data.suites[0] || null);
+            const first = data.suites.find(x => x.id === autoRun) || data.suites[0] || null;
+            setSuite(first);
+            if (first && autoRun && !autoStarted.current) {
+                autoStarted.current = true;
+                startRef.current(first);
+            }
         }).catch(err => setError(err.response?.data?.message || err.message));
         axios.get(`/api/runs/project/${projectId}`).then(({ data }) => {
             const last = data.find(r => r.kind === 'tests');
@@ -31,17 +38,19 @@ const TestsPanel = ({ projectId, onRun, onOpen, onClose }) => {
         };
         socket.on('run-recorded', onRecorded);
         return () => socket.off('run-recorded', onRecorded);
-    }, [projectId, show]);
+    }, [projectId, show, autoRun]);
 
-    const start = async () => {
+    const start = async (chosen) => {
         setRunning(true);
         setError('');
-        const res = await onRun(suite);
+        const res = await onRun(chosen);
         if (res?.success === false) {
             setRunning(false);
             setError(res.message);
         }
     };
+
+    startRef.current = start;
 
     return (
         <div className="runs-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -53,7 +62,8 @@ const TestsPanel = ({ projectId, onRun, onOpen, onClose }) => {
                             {suites.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                         </select>
                     )}
-                    {suite && <button className="btn-primary-ide" disabled={running} onClick={start}>{running ? 'Running…' : `▶ Run ${suite.label}`}</button>}
+                    {run?.outcome === 'failed' && !running && <button className="btn-secondary-ide" onClick={() => { onFix(run); onClose(); }}>✨ Fix with AI</button>}
+                    {suite && <button className="btn-primary-ide" disabled={running} onClick={() => start(suite)}>{running ? 'Running…' : `▶ Run ${suite.label}`}</button>}
                     <button className="btn-secondary-ide" onClick={onClose} aria-label="Close">✕</button>
                 </header>
                 {error && <p role="alert">{error}</p>}

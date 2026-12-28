@@ -4,6 +4,8 @@ const auth = require('../middleware/auth');
 const limits = require('../middleware/limits');
 const { searchProject } = require('../utils/textSearch');
 const fileHistory = require('../utils/fileHistory');
+const { applyEdits, editsByFile } = require('../utils/textEdits');
+const { ask } = require('../utils/cluster');
 const File = require('../models/File');
 const fs = require('fs');
 const path = require('path');
@@ -94,6 +96,38 @@ router.get('/project/:projectId/search', auth, limits.search, requireProjectAcce
     } catch (err) {
         console.error('Search error:', err.message);
         res.status(500).json({ msg: 'Server Error' });
+    }
+});
+
+// Replaces pieces of text in several files at once: { edits: [{ path, old, new }], note }.
+// Works on files that are open too: everyone in them sees the change. If one piece can't be found, nothing changes.
+router.post('/project/:projectId/edits', auth, limits.run, requireProjectAccess(req => req.params.projectId), async (req, res) => {
+    const { projectId } = req.params;
+    const byFile = editsByFile(req.body.edits);
+    if (!byFile) return res.status(400).json({ msg: 'edits must be a list of { path, old, new }' });
+    const note = typeof req.body.note === 'string' ? req.body.note.slice(0, 60) : '';
+    try {
+        const files = await File.find({ project: projectId, path: { $in: [...byFile.keys()] }, isFolder: { $ne: true } });
+        if (files.length !== byFile.size) return res.status(404).json({ msg: 'One of the files no longer exists' });
+        for (const file of files) applyEdits(file.content, byFile.get(file.path));
+
+        const io = req.app.get('socketio');
+        const changed = [];
+        for (const file of files) {
+            const edits = byFile.get(file.path);
+            const before = file.content;
+            const live = await ask(io, 'file:edit', projectId, file.id, JSON.stringify(edits));
+            file.content = live ?? applyEdits(file.content, edits).text;
+            await file.save();
+            await fileHistory.remember({ file, before, userId: req.user.id, note }).catch(err => console.error('File history error:', err.message));
+            syncToDisk(projectId, file.path, file.content);
+            changed.push({ id: file.id, path: file.path, content: file.content });
+        }
+        if (io) io.to(`project:${projectId}`).emit('files-changed', { projectId: String(projectId), changed: changed.map(f => f.path) });
+        res.json({ files: changed });
+    } catch (err) {
+        if (!err.status) console.error('Edit error:', err);
+        res.status(err.status || 500).json({ msg: err.status === 409 ? 'The files have changed in the meantime. Ask for a new fix.' : err.status ? err.message : 'Server Error' });
     }
 });
 

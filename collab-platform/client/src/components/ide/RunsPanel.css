@@ -37,3 +37,11 @@
 .test-mark.passed { color: var(--gh-3fb950); }
 .test-mark.failed { color: var(--gh-f85149); }
 .test-mark.skipped { color: var(--gh-999999); }
+
+/* Fix with AI (FixPanel) */
+.runs-panel .fix-explanation { padding-bottom: 6px; font-size: 14px; line-height: 1.5; }
+.runs-panel .fix-legend { padding: 6px 14px; font-size: 12px; opacity: 0.7; }
+.fix-files { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 14px; }
+.fix-files button { background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; padding: 6px 8px; cursor: pointer; font-size: 12px; }
+.fix-files button[aria-selected="true"] { border-color: currentColor; font-weight: 600; }
+.fix-diff { flex: 1; min-height: 0; }

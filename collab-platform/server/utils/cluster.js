@@ -11,7 +11,16 @@ const ROLES = ['all', 'api', 'live'];
 const role = () => process.env.SERVER_ROLE || 'all';
 const isLive = () => role() !== 'api';
 
+let liveIo = null; // the live server's sockets
 const handlers = {
+    /** Edits a file that people have open right now. Null when nobody has: then the database is enough. */
+    'file:edit': (projectId, fileId, edits) => {
+        const key = `${projectId}:${fileId}`;
+        const result = require('../services/collabManager').editDoc(key, JSON.parse(edits));
+        if (!result) return null;
+        liveIo?.to(`collab:${key}`).emit('collab:sync-update', { update: Buffer.from(result.update), senderId: 'server' });
+        return result.content;
+    },
     'project:stop': (id) => require('./projectRunner').stopAllForProject(id),
     'deployment:destroy': (id) => require('../services/deployService').destroyDeployment(id),
     'voice:state': (roomId) => require('../voice/voiceManager').roomState(roomId),
@@ -27,24 +36,28 @@ const handlers = {
 
 const ask = async (io, name, ...args) => {
     if (!Object.hasOwn(handlers, name)) throw new Error(`Unknown request "${name}"`);
-    if (isLive()) return handlers[name](...args.map(a => (a == null ? a : String(a))));
+    if (isLive()) {
+        liveIo = io || liveIo;
+        return handlers[name](...args.map(a => (a == null ? a : String(a))));
+    }
 
     const answers = await io.serverSideEmitWithAck('cluster:ask', { name, args: args.map(a => (a == null ? null : String(a))) });
     const answer = answers.find(Boolean); // the other api servers answer null
     if (!answer) throw Object.assign(new Error('The live server is not running'), { status: 503 });
-    if (answer.error) throw new Error(answer.error);
+    if (answer.error) throw Object.assign(new Error(answer.error), { status: answer.status });
     return answer.result;
 };
 
 /** Answers requests from other servers. */
 const listen = (io) => {
+    if (isLive()) liveIo = io;
     io.on('cluster:ask', async ({ name, args } = {}, reply) => {
         if (!isLive()) return reply(null);
         try {
             reply({ result: (await handlers[name](...args)) ?? null });
         } catch (err) {
             console.error(`[cluster] ${name}:`, err.message);
-            reply({ error: err.message });
+            reply({ error: err.message, status: err.status });
         }
     });
 };

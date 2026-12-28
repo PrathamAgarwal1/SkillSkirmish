@@ -6,6 +6,7 @@ import { MonacoBinding } from 'y-monaco';
 import { socket } from '../../socket';
 import { createUpdateBatcher } from '../../collab/updateBatcher.js';
 import FileHistoryPanel from './FileHistoryPanel';
+import { languageOf } from '../../utils/languages';
 import { registerAIAutocomplete } from '../AI/CodeSuggestionOverlay';
 
 // Cursor color palette for remote collaborators
@@ -413,40 +414,7 @@ const CodeEditorWindow = ({
         handleSave();
     };
 
-    const getLanguageFromFilename = (filename) => {
-        if (!filename) return 'plaintext';
-        const ext = filename.split('.').pop().toLowerCase();
-        const languageMap = {
-            'js': 'javascript',
-            'jsx': 'javascript',
-            'ts': 'typescript',
-            'tsx': 'typescript',
-            'py': 'python',
-            'java': 'java',
-            'cpp': 'cpp',
-            'c': 'c',
-            'cs': 'csharp',
-            'rb': 'ruby',
-            'go': 'go',
-            'rs': 'rust',
-            'php': 'php',
-            'html': 'html',
-            'css': 'css',
-            'scss': 'scss',
-            'less': 'less',
-            'json': 'json',
-            'xml': 'xml',
-            'sql': 'sql',
-            'sh': 'shell',
-            'bash': 'shell',
-            'md': 'markdown',
-            'yml': 'yaml',
-            'yaml': 'yaml'
-        };
-        return languageMap[ext] || 'plaintext';
-    };
-
-    const currentLanguage = getLanguageFromFilename(currentFile?.name);
+    const currentLanguage = languageOf(currentFile?.name);
 
     const handleEditorMount = (editor, monaco) => {
         editorRef.current = editor;

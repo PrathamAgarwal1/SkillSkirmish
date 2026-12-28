@@ -225,6 +225,7 @@ export const syncToServer = async (projectId) => {
     await walk(wc, '', paths, SKIP_DIRS);
     const changed = [];
     for (const path of paths) {
+        if (path.split('/').pop().startsWith('.ss-')) continue; // our own, like the results of tests
         const bytes = await wc.fs.readFile(path);
         if (bytes.length > MAX_SYNC_BYTES || !isProbablyText(bytes)) continue;
         const content = new TextDecoder().decode(bytes);

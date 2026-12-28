@@ -14,6 +14,7 @@ import KaggleImportModal from './KaggleImportModal';
 import GoToPanel from './GoToPanel';
 import RunsPanel from './RunsPanel';
 import TestsPanel from './TestsPanel';
+import FixPanel from './FixPanel';
 import { socket } from '../../socket'; // Import the global socket instance
 import './IDEStyles.css';
 
@@ -57,7 +58,8 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     const [showKaggle, setShowKaggle] = useState(false);
     const [goTo, setGoTo] = useState(null);       // null | 'files' | 'text': the search window
     const [runs, setRuns] = useState(null);       // null | { initial }: the window with past runs
-    const [showTests, setShowTests] = useState(false);
+    const [tests, setTests] = useState(null);     // null | { autoRun }: the tests window
+    const [fixing, setFixing] = useState(null);   // the failed run to fix with AI
     const [reveal, setReveal] = useState(null);   // { path, line, column }: where the editor should jump to
     const activeFileProcessRef = useRef(null);
 
@@ -631,9 +633,16 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
 
     /** Runs the same thing as an earlier run (a summary from the run history). */
     const rerun = (run) => {
-        if (run.kind === 'tests') setShowTests(true);
+        if (run.kind === 'tests') setTests({ autoRun: run.target });
         else if (run.kind === 'file') handleRunFile(run.target);
         else handleRunProject(run.target);
+    };
+
+    /** After an AI fix was applied: `changed` are the files as they are now. An open one updates by itself. */
+    const handleFixed = (changed, again) => {
+        addLog(`✨ Changed ${changed.map(f => f.path).join(', ')}`, 'success');
+        if (browserMode) changed.forEach(f => rt.onFileSaved(f.path, f.content));
+        if (again) rerun(fixing);
     };
 
     const handleRunTests = async (suite) => {
@@ -992,7 +1001,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                             logs={consoleLogs}
                             onClearLogs={handleClearLogs}
                             onShowRuns={() => setRuns({})}
-                            onShowTests={() => setShowTests(true)}
+                            onShowTests={() => setTests({})}
                             isRunning={isProjectRunning}
                             collapsed={panelCollapsed.console}
                             onToggleCollapse={() => togglePanel('console')}
@@ -1036,9 +1045,11 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                 <DeployPanel projectId={projectId} projectName={projectName} runConfig={runConfig} onClose={() => setShowDeploy(false)} />
             )}
 
-            {runs && <RunsPanel projectId={projectId} initial={runs.initial} onRerun={rerun} onOpen={openAt} onClose={() => setRuns(null)} />}
+            {runs && <RunsPanel projectId={projectId} initial={runs.initial} onRerun={rerun} onOpen={openAt} onFix={setFixing} onClose={() => setRuns(null)} />}
 
-            {showTests && <TestsPanel projectId={projectId} onRun={handleRunTests} onOpen={openAt} onClose={() => setShowTests(false)} />}
+            {tests && <TestsPanel projectId={projectId} autoRun={tests.autoRun} onRun={handleRunTests} onOpen={openAt} onFix={setFixing} onClose={() => setTests(null)} />}
+
+            {fixing && <FixPanel projectId={projectId} run={fixing} onApplied={handleFixed} onClose={() => setFixing(null)} />}
 
             {goTo && (
                 <GoToPanel projectId={projectId} files={files} mode={goTo} onMode={setGoTo} onOpen={openAt} onClose={() => setGoTo(null)} />

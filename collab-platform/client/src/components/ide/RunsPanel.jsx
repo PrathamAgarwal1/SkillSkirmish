@@ -15,7 +15,7 @@ const time = (date) => {
 };
 
 /** What was run in this project, by whom, and how it ended. `initial`: a run to open right away. */
-const RunsPanel = ({ projectId, initial, onRerun, onOpen, onClose }) => {
+const RunsPanel = ({ projectId, initial, onRerun, onOpen, onFix, onClose }) => {
     const [runs, setRuns] = useState(null);
     const [shown, setShown] = useState(null);
     const [error, setError] = useState('');
@@ -42,6 +42,7 @@ const RunsPanel = ({ projectId, initial, onRerun, onOpen, onClose }) => {
             <div className="runs-panel" role="dialog" aria-label="Past runs" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
                 <header>
                     <h3>Past runs</h3>
+                    {shown?.outcome === 'failed' && <button className="btn-secondary-ide" onClick={() => { onFix(shown); onClose(); }}>✨ Fix with AI</button>}
                     {shown && <button className="btn-primary-ide" onClick={() => { onRerun(shown); onClose(); }}>▶ Run again</button>}
                     <button className="btn-secondary-ide" onClick={onClose} aria-label="Close">✕</button>
                 </header>

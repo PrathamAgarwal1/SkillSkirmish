@@ -3,6 +3,9 @@ const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const limits = require('../middleware/limits');
+const Run = require('../models/Run');
+const { isValidId, getProjectAccess } = require('../utils/access');
+const { proposeFix } = require('../services/fixService');
 const { generateChatResponse, explainCode, autocompleteCode, evaluateResponse, generateQuestion } = require('../services/aiService');
 
 /* ---------------------------------------------------------
@@ -137,6 +140,23 @@ router.post('/generate-question', auth, limits.aiChat, async (req, res) => {
     } catch (err) {
         console.error('AI Generate Question Error:', err.message);
         res.status(500).json({ msg: 'AI service is temporarily unavailable.' });
+    }
+});
+
+/* ---------------------------------------------------------
+   POST /api/ai/fix
+   Body: { runId }: a run that failed. Answers with a proposal; nothing is changed.
+--------------------------------------------------------- */
+router.post('/fix', auth, limits.aiChat, async (req, res) => {
+    try {
+        const run = isValidId(req.body.runId) && await Run.findById(req.body.runId).lean();
+        if (!run) return res.status(404).json({ msg: 'Run not found' });
+        if (!await getProjectAccess(run.project, req.user.id)) return res.status(403).json({ msg: 'You are not a member of this project' });
+        if (run.outcome !== 'failed') return res.status(400).json({ msg: 'This run did not fail' });
+        res.json(await proposeFix(run));
+    } catch (err) {
+        console.error('AI Fix Error:', err.message);
+        res.status(err.status || 500).json({ msg: err.status ? err.message : 'AI service is temporarily unavailable. Please try again.' });
     }
 });
 

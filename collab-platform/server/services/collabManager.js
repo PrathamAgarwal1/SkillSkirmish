@@ -15,6 +15,7 @@
 const Y = require('yjs');
 const { encodeStateAsUpdate, encodeStateVector, applyUpdate } = require('yjs');
 const File = require('../models/File');
+const { applyEdits } = require('../utils/textEdits');
 
 // In-memory store: docKey -> { ydoc, users: Set<socketId>, dirty: boolean, lastContent: string }
 const activeDocs = new Map();
@@ -163,6 +164,26 @@ function getDocContent(docKey) {
     const entry = activeDocs.get(docKey);
     if (!entry) return null;
     return entry.ydoc.getText('monaco').toString();
+}
+
+/**
+ * Changes an open document from the server: { content, update }, or null when nobody has it open.
+ * `update` is what the people in the document need. Changing the document (and not only the database)
+ * matters, because the open document is saved over the database later.
+ */
+function editDoc(docKey, edits) {
+    const entry = activeDocs.get(docKey);
+    if (!entry) return null;
+    const ytext = entry.ydoc.getText('monaco');
+    const { steps } = applyEdits(ytext.toString(), edits); // throws before anything has changed
+    const before = encodeStateVector(entry.ydoc);
+    entry.ydoc.transact(() => {
+        for (const { at, remove, insert } of steps) {
+            ytext.delete(at, remove);
+            ytext.insert(at, insert);
+        }
+    });
+    return { content: ytext.toString(), update: encodeStateAsUpdate(entry.ydoc, before) };
 }
 
 // --- PRESENCE TRACKING ---
@@ -315,6 +336,7 @@ module.exports = {
     persistAll,
     removeDoc,
     getDocContent,
+    editDoc,
     addUserToProject,
     removeUserFromProject,
     setUserActiveFile,
