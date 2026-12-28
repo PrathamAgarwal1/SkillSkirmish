@@ -100,6 +100,18 @@ The list is short, because few accounts are blocked, so the third way costs almo
 
 Admin rights are the opposite: rarely needed and dangerous. They are read from the database every time, and only a command with access to the database can give them.
 
+## The Python debugger
+
+Python can call a function before every line it runs (`sys.settrace`). When the program has to stop, our function doesn't return: it waits for the next command. So the program stands still, with all its variables in place.
+
+That needs a thread that may stand still. Python already runs in a Web Worker, so the page keeps working. The page writes a command into memory that both share (`SharedArrayBuffer`), and wakes the worker up with `Atomics.notify`. Normal messages wouldn't do, because a worker that waits can't receive any.
+
+- **Speed:** calling a function for every line is slow. So functions in files without a breakpoint aren't watched, and libraries never are.
+- **A running program** doesn't ask for commands. "Pause" and new breakpoints interrupt it, in the way Ctrl+C does in a terminal.
+- **Limits:** only Python, and always in the browser, also on a server with Docker. Packages that Pyodide doesn't have can't be debugged.
+
+The debugger itself (`client/src/runtime/debugger.py`) knows nothing about the browser. It gets three functions from outside, so its tests run with normal Python.
+
 ## Things that must happen once
 
 With several servers, "every hour" would happen several times. Before the daily skill check, a server takes a lease in MongoDB (`utils/lease.js`). Only one gets it, and it expires if that server dies. The same lease stops a double click from grading an assessment twice.

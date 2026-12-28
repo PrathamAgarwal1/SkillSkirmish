@@ -87,7 +87,7 @@ export default function useBrowserRuntime({
     }, [supported, addLog]);
 
     /* ── Run a single file (terminal) ───────────────────────── */
-    const runPythonFile = useCallback(async (path) => {
+    const runPythonFile = useCallback(async (path, breakpoints) => {
         setActiveFileProcessId('py');
         fileProc.current = { kind: 'py' };
         const run = record(terminalRun, { kind: 'file', label: path, target: path });
@@ -105,7 +105,7 @@ export default function useBrowserRuntime({
             const files = await python.syncFromServer(projectId);
             const code = files.find(f => f.path === path)?.content;
             if (code === undefined) throw new Error(`${path} not found`);
-            const { result, files: changed } = await python.run({ code, filename: path, mode: 'script', requirements });
+            const { result, files: changed } = await python.run({ code, filename: path, mode: 'script', requirements, breakpoints });
             flush('info');
             if (!result.ok && result.ename !== 'Restarted') {
                 addTerminalLog(result.ename === 'KeyboardInterrupt' ? 'Stopped' : (result.traceback || `${result.ename}: ${result.evalue}`), 'error');
@@ -505,7 +505,7 @@ export default function useBrowserRuntime({
     }, [projectId, refreshFiles]);
 
     return {
-        enabled, supported, runProject, stopProject, runFile, runTests, writeInput, stopFile, runCommand, install, sync,
+        enabled, supported, runProject, stopProject, runFile, debugFile: runPythonFile, runTests, writeInput, stopFile, runCommand, install, sync,
         onFileSaved, onFileDeleted, apiTarget, closeApi: () => setApiTarget(null), stlite, figures, clearFigures: () => setFigures([]),
         requirements
     };

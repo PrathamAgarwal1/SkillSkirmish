@@ -15,6 +15,9 @@ import GoToPanel from './GoToPanel';
 import RunsPanel from './RunsPanel';
 import TestsPanel from './TestsPanel';
 import FixPanel from './FixPanel';
+import DebugPanel from './DebugPanel';
+import useDebugger from './useDebugger';
+import * as python from '../../runtime/python';
 import { socket } from '../../socket'; // Import the global socket instance
 import './IDEStyles.css';
 
@@ -306,6 +309,8 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         addLog, addTerminalLog, setPreviewUrl, setShowBrowserWindow, setRunPhase, setIsProjectRunning,
         setActiveFileProcessId, refreshFiles, openFile: openFileByPath, user, onRunConfig: setRunConfig
     });
+
+    const dbg = useDebugger({ projectId, onPause: (frame) => openAt(frame.path, frame.line) });
 
     // Ctrl+P: find a file. Ctrl+Shift+F: find text in all files. Taken before the editor sees the key.
     useEffect(() => {
@@ -631,6 +636,31 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         }
     };
 
+    // Python runs in the browser here, also on a server with Docker: that is where the debugger is
+    const handleDebugFile = async () => {
+        const { path } = currentFile;
+        if (isDirty) await handleSaveFile(fileContent);
+        setTerminalLogs([{ message: `$ Debugging ${path}...`, type: 'info' }]);
+        await dbg.run(breakpoints => rt.debugFile(path, breakpoints));
+    };
+
+    // F8 go on, F10 next line, F11 into a function, Shift+F11 out of it. Only while something is paused.
+    const { send: sendDebug, session: debugSession } = dbg;
+    const canStep = debugSession?.status === 'paused';
+    const crashed = debugSession?.reason === 'error';
+    useEffect(() => {
+        if (!canStep) return undefined;
+        const onKey = (e) => {
+            const cmd = { F8: 'continue', F10: 'over', F11: e.shiftKey ? 'out' : 'in' }[e.key];
+            if (!cmd) return;
+            e.preventDefault(); // F11 is full screen otherwise
+            e.stopPropagation();
+            if (!crashed || cmd === 'continue') sendDebug(cmd);
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [canStep, crashed, sendDebug]);
+
     /** Runs the same thing as an earlier run (a summary from the run history). */
     const rerun = (run) => {
         if (run.kind === 'tests') setTests({ autoRun: run.target });
@@ -660,7 +690,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
 
     const handleStopFile = async () => {
         if (!activeFileProcessId) return;
-        if (browserMode) return rt.stopFile();
+        if (browserMode || dbg.session) return rt.stopFile();
         await cleanupProcess(activeFileProcessId);
     };
 
@@ -671,7 +701,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         }
 
         addTerminalLog(input, 'input'); // Echo input
-        if (browserMode) { rt.writeInput(input); return; }
+        if (browserMode || dbg.session) { rt.writeInput(input); return; }
 
         try {
             await axios.post('/api/execute/write-terminal', {
@@ -873,6 +903,10 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                         {activeFileProcessId ? 'Running...' : '▶ Run File'}
                     </button>
 
+                    {currentFile?.path?.endsWith('.py') && python.canUseInput() && !activeFileProcessId && (
+                        <button onClick={handleDebugFile} title="Run this file line by line. Click next to a line number to choose where it stops.">🐞 Debug</button>
+                    )}
+
                     {/* Stop File Control */}
                     {activeFileProcessId && (
                         <button
@@ -985,14 +1019,17 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                     onSaveFile={handleSaveFile}
                     projectId={projectId}
                     user={user}
+                    dbg={dbg}
                     reveal={reveal?.path === currentFile?.path ? reveal : null}
                 />
                 )}
 
                 {/* Right Column: Console & Terminal Split */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1 }}>
+                    {dbg.session && <DebugPanel dbg={dbg} onStop={handleStopFile} onOpen={openAt} />}
+
                     {/* Top: Project Console */}
-                    <div style={{
+                    {!dbg.session && <div style={{
                         flex: panelCollapsed.console ? '0 0 36px' : 1,
                         display: 'flex', flexDirection: 'column', overflow: 'hidden',
                         transition: 'flex 0.25s ease'
@@ -1006,7 +1043,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                             collapsed={panelCollapsed.console}
                             onToggleCollapse={() => togglePanel('console')}
                         />
-                    </div>
+                    </div>}
 
                     {/* Bottom: Interactive Terminal */}
                     <div style={{

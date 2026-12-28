@@ -6,6 +6,7 @@ import { MonacoBinding } from 'y-monaco';
 import { socket } from '../../socket';
 import { createUpdateBatcher } from '../../collab/updateBatcher.js';
 import FileHistoryPanel from './FileHistoryPanel';
+import useEditorBreakpoints from './useEditorBreakpoints';
 import { languageOf } from '../../utils/languages';
 import { registerAIAutocomplete } from '../AI/CodeSuggestionOverlay';
 
@@ -22,6 +23,7 @@ const CodeEditorWindow = ({
     onSaveFile,
     projectId = null,
     user = null,
+    dbg,           // from useDebugger
     reveal = null // { line, column }: jump there
 }) => {
     const editorTheme = useEditorTheme();
@@ -416,6 +418,17 @@ const CodeEditorWindow = ({
 
     const currentLanguage = languageOf(currentFile?.name);
 
+    const canDebug = currentLanguage === 'python';
+    const { asking, closeAsking } = useEditorBreakpoints({
+        editor: isEditorMounted ? editorRef.current : null, monaco: monacoRef.current, path: currentFile?.path, enabled: canDebug, dbg
+    });
+    const saveCondition = (e) => {
+        e.preventDefault();
+        dbg.setCondition(currentFile.path, asking, new FormData(e.target).get('condition').trim());
+        closeAsking();
+        editorRef.current?.focus();
+    };
+
     const handleEditorMount = (editor, monaco) => {
         editorRef.current = editor;
         monacoRef.current = monaco;
@@ -553,6 +566,16 @@ const CodeEditorWindow = ({
                 </div>
             </div>
             <div className="window-content" style={{ padding: 0, flexDirection: 'column' }}>
+                {asking && (
+                    <form className="dbg-condition" key={asking} onSubmit={saveCondition} onKeyDown={(e) => e.key === 'Escape' && closeAsking()}>
+                        <label>
+                            Stop at line {asking} only when
+                            <input name="condition" autoFocus spellCheck={false} placeholder="i == 42 (empty: always)" defaultValue={dbg.breakpoints[currentFile?.path]?.find(p => p.line === asking)?.condition} />
+                        </label>
+                        <button className="btn-primary-ide">Save</button>
+                        <button type="button" className="btn-secondary-ide" onClick={closeAsking}>Cancel</button>
+                    </form>
+                )}
                 {currentFile ? (
                     <Editor
                         height="100%"

@@ -102,7 +102,7 @@ Admins see reports, take down apps and block accounts on `/admin`. The rights ar
 
 ```bash
 npm run admin -- grant <username>     # also: revoke <username>, list
-docker compose exec api npm run admin -- grant <username>     # with Docker Compose
+docker compose exec api node scripts/admin.js grant <username>   # with Docker Compose
 ```
 
 ## Settings for size and monitoring
