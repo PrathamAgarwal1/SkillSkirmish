@@ -67,6 +67,19 @@ describe('sums', () => { test('adds', () => {}); test('carries <10> & "more"', (
         assert.equal(results[1].line, 2);
     });
 
+    test('node --test of Node 22, which leaves out the files', () => {
+        const xml = `<?xml version="1.0" encoding="utf-8"?><testsuites>
+<testcase name="says &amp;quot;hi&amp;quot;" time="0.001" classname="test"/>
+<testcase name="bad" time="0.002" classname="test" failure="1 == 2"><failure type="testCodeFailure" message="1 == 2">
+[Error: 1 == 2] { cause: AssertionError: 1 == 2
+    at check (/home/project/lib/check.js:9:3)
+    at TestContext.&lt;anonymous> (file:///home/project/lib/b.test.js:7:5) }
+</failure></testcase></testsuites>`;
+        const read = (files) => parseResults('junit', xml, { files }).map(t => [t.name, t.file, t.line]);
+        assert.deepEqual(read(['lib/check.js', 'a.test.js', 'lib/b.test.js']), [['says "hi"', '', null], ['bad', 'lib/b.test.js', 7]]);
+        assert.deepEqual(read(['lib/check.js', 'lib/b.test.js']), [['says "hi"', 'lib/b.test.js', null], ['bad', 'lib/b.test.js', 7]]);
+    });
+
     test('pytest', () => {
         const xml = `<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="1" tests="3" time="0.159"><testcase classname="tests.test_x.TestA" name="test_ok" time="0.001" /><testcase classname="tests.test_x" name="test_bad" time="0.028"><failure message="AssertionError: a &lt; b&#10;assert #x1B[94m1#x1B[39;49;00m == 2">def test_bad():
 &gt;       assert 1 == 2

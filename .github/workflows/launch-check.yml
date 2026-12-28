@@ -46,7 +46,10 @@ jobs:
           SECRETS_KEY=$(secret)
           METRICS_TOKEN=$(secret)
           LOG_REQUESTS=1
+          HTTPS_PORT=8443
           EOF
+          # Not 443: on some of GitHub's machines it is taken. This check uses plain HTTP anyway.
+          sudo ss -ltnp
       - run: docker compose --profile monitoring config --quiet
       - name: Check the alerts
         run: docker run --rm -v "$PWD/alerts.yml:/alerts.yml:ro" --entrypoint promtool prom/prometheus:v3.5.0 check rules /alerts.yml

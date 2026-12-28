@@ -58,7 +58,8 @@ services:
       args: { VITE_SERVER_URL: "${API_ADDRESS}" }
     image: skillskirmish-web
     restart: unless-stopped
-    ports: ["80:80", "443:443", "443:443/udp"]
+    # HTTPS_PORT is only for a machine where something else uses 443, such as another proxy in front
+    ports: ["80:80", "${HTTPS_PORT:-443}:443", "${HTTPS_PORT:-443}:443/udp"]
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS}
       API_ADDRESS: ${API_ADDRESS}

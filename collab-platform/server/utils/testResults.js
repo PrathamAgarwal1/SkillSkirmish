@@ -12,7 +12,8 @@ const unescapeXml = (s) => s
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 
 const attributes = (tag) => Object.fromEntries([...tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)]
-    .map(m => [m[1], unescapeXml(m[2] ?? m[3])]));
+    // Node 22 escapes the quotes in names twice
+    .map(m => [m[1], unescapeXml(m[2] ?? m[3]).replace(/&quot;/g, '"')]));
 
 /** JUnit XML: Node's test runner and pytest. */
 const parseJUnit = (xml) => {
@@ -119,6 +120,17 @@ const findFile = (name, files) => {
         || byLength.find(f => f.endsWith('.py') && `${wanted}.`.startsWith(`${f.slice(0, -3).replace(/\//g, '.')}.`)) || '';
 };
 
+// Node 22 doesn't say which file a test is in. The error of a failed test does, and when a project
+// has only one test file, it's that one. Otherwise it stays unknown: no link is better than a wrong one.
+const guessFile = (message, files) => {
+    const inTests = files.filter(f => /(^|[/._-])(test|tests|spec)([/._-]|$)/.test(f) && /\.[cm]?[jt]sx?$/.test(f));
+    for (const [, path] of message.matchAll(/([^\s()'"]+\.[cm]?[jt]sx?):\d+/g)) {
+        const file = findFile(path, inTests);
+        if (file) return file;
+    }
+    return inTests.length === 1 ? inTests[0] : '';
+};
+
 /**
  * Never throws: results that can't be read give an empty list, and the output still tells the story.
  * `files` are the paths of the project's files, `root` the folder where the tests ran.
@@ -136,7 +148,7 @@ const parseResults = (format, text, { files = [], root = '' } = {}) => {
         const message = stripAnsi(t.message);
         // pytest gives a module and a class instead of a file
         const module = !t.file && t.suite ? findFile(t.suite, own.filter(f => f.endsWith('.py'))) : '';
-        const file = module || findFile(t.file, own);
+        const file = module || findFile(t.file, own) || (format === 'junit' && !t.file ? guessFile(message, own) : '');
         const name = file.split('/').pop();
         const at = file ? message.split(name).slice(1).map(rest => rest.match(/^:(\d+)/)?.[1]).find(Boolean) : null;
         return {
