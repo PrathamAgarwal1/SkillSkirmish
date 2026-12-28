@@ -4,6 +4,7 @@ import { useEditorTheme } from '../../utils/theme';
 import * as Y from 'yjs';
 import { MonacoBinding } from 'y-monaco';
 import { socket } from '../../socket';
+import { createUpdateBatcher } from '../../collab/updateBatcher.js';
 import { registerAIAutocomplete } from '../AI/CodeSuggestionOverlay';
 
 // Cursor color palette for remote collaborators
@@ -160,14 +161,11 @@ const CodeEditorWindow = ({
                 socket.on('collab:sync-update', handleRemoteUpdate);
 
                 // Send local updates to server
+                const outgoing = createUpdateBatcher(update => socket.emit('collab:sync-update', { projectId, fileId, update }));
                 const handleLocalUpdate = (update, origin) => {
                     // Don't send updates that originated from remote sync
                     if (origin === 'remote' || origin === socket) return;
-                    socket.emit('collab:sync-update', {
-                        projectId,
-                        fileId,
-                        update: Array.from(update)
-                    });
+                    outgoing.add(update);
                 };
                 ydoc.on('update', handleLocalUpdate);
 
@@ -230,6 +228,7 @@ const CodeEditorWindow = ({
 
                 // Store cleanup references
                 cleanupRef.current = () => {
+                    outgoing.flush();
                     socket.off('collab:sync-update', handleRemoteUpdate);
                     socket.off('collab:cursor-update', handleRemoteCursor);
                     socket.off('collab:cursor-request', handleCursorRequest);
@@ -256,6 +255,8 @@ const CodeEditorWindow = ({
 
         return () => {
             // Close the file collaboration on unmount or file change
+            // First: it sends the last edits, which the server only accepts while the file is open
+            cleanupCollab();
             // Use captured fileId (not ref) since ref resets on remount
             if (isConnected) {
                 socket.emit('collab:close-file', {
@@ -263,7 +264,6 @@ const CodeEditorWindow = ({
                     fileId
                 });
             }
-            cleanupCollab();
         };
     }, [currentFile?._id, projectId, isConnected, isEditorMounted]);
 

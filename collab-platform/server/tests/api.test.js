@@ -291,7 +291,7 @@ describe('sockets', () => {
             const { state } = await socket.emitWithAck('collab:open-file', { projectId, fileId: file.id });
             const doc = new Y.Doc();
             Y.applyUpdate(doc, new Uint8Array(state));
-            doc.on('update', (update, origin) => origin !== 'remote' && socket.emit('collab:sync-update', { projectId, fileId: file.id, update: Array.from(update) }));
+            doc.on('update', (update, origin) => origin !== 'remote' && socket.emit('collab:sync-update', { projectId, fileId: file.id, update }));
             socket.on('collab:sync-update', ({ update }) => Y.applyUpdate(doc, new Uint8Array(update), 'remote'));
             return { socket, text: doc.getText('monaco') };
         };

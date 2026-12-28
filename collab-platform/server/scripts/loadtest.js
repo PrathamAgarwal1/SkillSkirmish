@@ -79,7 +79,7 @@ const typing = async (token, projectId, fileId, people) => {
         while (performance.now() < until) {
             const doc = new Y.Doc();
             doc.getMap('sent').set('at', performance.now());
-            socket.emit('collab:sync-update', { projectId, fileId, update: Array.from(Y.encodeStateAsUpdate(doc)) });
+            socket.emit('collab:sync-update', { projectId, fileId, update: Y.encodeStateAsUpdate(doc) });
             await new Promise(r => setTimeout(r, 150)); // a fast typist
         }
     }));

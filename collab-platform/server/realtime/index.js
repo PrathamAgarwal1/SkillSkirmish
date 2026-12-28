@@ -342,7 +342,7 @@ const createRealtime = (server, { redis } = {}) => {
             socket.to(`collab:${docKey}`).emit('collab:cursor-request', { fileId: String(fileId) });
 
             reply({
-                state: fullState ? Array.from(fullState) : null,
+                state: fullState ? Buffer.from(fullState) : null,
                 userCount: collabManager.getDocUserCount(docKey)
             });
         }));
