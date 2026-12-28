@@ -96,9 +96,9 @@ class Stepping(unittest.TestCase):
                     f(n - 1)
                 return n
             f(3)
-        """, ["over", "in", "over", "over"])
-        self.assertEqual(s.where[-1], ("f", 4))
-        self.assertEqual(variables([e for e in s.events if e["kind"] == "paused"][-1]), {"n": "3"})
+        """, ["over", "over"], {"main.py": [{"line": 2, "condition": "n == 3"}]})
+        self.assertEqual(s.where, [("f", 2), ("f", 3), ("f", 4)])
+        self.assertEqual(variables(s.paused(2)), {"n": "3"})
 
     def test_steps_into_a_function_called_by_a_library(self):
         s = Session("""
