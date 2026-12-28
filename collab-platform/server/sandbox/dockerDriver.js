@@ -169,8 +169,9 @@ const exec = ({ projectId, execId, cmd, cwd = '', env = {}, onData, onExit }) =>
 
 const killExec = async (projectId, execId) => {
     const pidFile = `/tmp/ss-exec-${execId}.pid`;
+    // `-s KILL`, not `-KILL`: dash (sh in these images) rejects `kill -KILL -- -PID`
     await docker(['exec', workspaceName(projectId), 'sh', '-c',
-        `p=$(cat ${pidFile} 2>/dev/null) && kill -KILL -- -$p 2>/dev/null; rm -f ${pidFile}`], { timeoutMs: 15000 });
+        `p=$(cat ${pidFile} 2>/dev/null) && kill -s KILL -- -$p 2>/dev/null; rm -f ${pidFile}`], { timeoutMs: 15000 });
     const child = execs.get(`${projectId}:${execId}`);
     if (child) child.kill('SIGKILL');
 };
