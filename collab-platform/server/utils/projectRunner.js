@@ -184,7 +184,7 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
 
         const previewUrl = target.preview ? sandbox.config.previewUrl(sandbox.issuePreviewToken(id)) : null;
         const cmd = withPort(target.cmd, id);
-        out.console(`🚀 ${target.label}: ${cmd}`, 'info');
+        out.console(`🚀 ${target.label}: ${target.display || cmd}`, 'info');
         if (target.note) out.console(`⚠️ ${target.note}`, 'warning');
 
         const processId = `run-${id}`;
@@ -449,9 +449,11 @@ const installPackage = async (projectId, packageName, io) => {
     const { project, dir, config } = await loadRunConfig(id, io);
     const compiled = packageCommand(config.env, packageName);
     if (compiled?.error) return { success: false, message: compiled.error };
-    const usesPip = !compiled && config.env !== 'node';
+    // In a project with both, the button installs into the front end; Python packages go into requirements.txt
+    const usesNpm = !compiled && ['node', 'fullstack'].includes(config.env);
+    const usesPip = !compiled && !usesNpm;
     await driver.ensureWorkspace(id, config.env, dir);
-    const cmd = compiled ? compiled.cmd : config.env === 'node'
+    const cmd = compiled ? compiled.cmd : usesNpm
         ? `npm install --no-audit --no-fund --save '${packageName}'`
         : `pip install --user --no-warn-script-location '${packageName}'`;
     const out = emitter(io, id);

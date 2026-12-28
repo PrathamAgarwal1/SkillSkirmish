@@ -377,9 +377,9 @@ function detectAnywhere(dir, files) {
 }
 
 /* ── Single files and packages ──────────────────────────── */
-const NODE = ['node'];
-const PYTHON = ['python', 'ml', 'node'];
-const GCC = ['cpp', 'node', 'python', 'ml', 'rust']; // images that include gcc and g++
+const NODE = ['node', 'fullstack'];
+const PYTHON = ['python', 'ml', 'node', 'fullstack'];
+const GCC = ['cpp', 'node', 'python', 'ml', 'fullstack', 'rust']; // images that include gcc and g++
 const nativeFile = (f, raw) => {
     const { cmd, out } = compileNative({ file: raw, sources: [raw], includes: [dirOf(raw)] });
     return `${cmd} && ${START}./${out}`;

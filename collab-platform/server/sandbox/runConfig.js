@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { planScaffold } = require('./scaffold');
+const { detectServices } = require('./services');
 const { detectByManifest, detectLooseFiles, detectAnywhere, isBuildOutput } = require('./compiled');
 
 // Folders that are never part of the project's source (installs, caches, build output)
@@ -224,11 +225,18 @@ const scaffoldConfig = (plan) => ({
 
 /**
  * Returns { env, root, label, install: [{dir, cmd, sources, stampFile}], targets: [...], deploy: {...} }
- * (plus `scaffold` when the project needs a package.json created before it can run)
+ * (plus `scaffold` when the project needs a package.json created before it can run, and `services` when
+ * it has a front end and a back end that run together, see services.js)
  */
 function detectRunConfig(projectDir, projectType = '', projectName = 'my-app') {
     const files = listFiles(projectDir);
+    const single = detectSingle(projectDir, files, projectType, projectName);
+    if (single.scaffold || projectType === 'Machine Learning (Jupyter)') return single;
+    return detectServices(projectDir, files, single) || single;
+}
 
+/** How the project's main part runs on its own. */
+function detectSingle(projectDir, files, projectType, projectName) {
     const pkgFiles = files.filter(f => f.endsWith('package.json') && !f.includes('node_modules/'))
         .sort((a, b) => a.split('/').length - b.split('/').length);
     const hasPython = files.some(f => f.endsWith('.py') || f.endsWith('.ipynb')) || files.includes('requirements.txt');

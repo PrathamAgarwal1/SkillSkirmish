@@ -26,6 +26,12 @@ const ENVIRONMENTS = {
         image: 'skillskirmish/env-ml:1',
         dockerfile: 'ml'
     },
+    fullstack: {
+        id: 'fullstack',
+        label: 'Python 3.12 + Node.js 22',
+        image: 'skillskirmish/env-fullstack:1',
+        dockerfile: 'fullstack'
+    },
     go: {
         id: 'go',
         label: 'Go 1.26',

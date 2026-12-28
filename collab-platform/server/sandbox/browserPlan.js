@@ -142,6 +142,16 @@ function browserPlan(cfg, dir, files) {
             setup: { kind: cfg.scaffold.kind, summary: cfg.scaffold.summary }
         };
     }
+    if (cfg.services) {
+        const plan = browserPlan(cfg.single, dir, files);
+        // The browser can't run Node.js and Python side by side, so there only the main part runs
+        if (cfg.env !== 'node') return plan;
+        const { id, label, preview, cmd, display, note } = cfg.targets[0];
+        plan.install = cfg.install.map(s => ({ dir: s.dir, cmd: s.cmd }));
+        // Both services open a port. `port` tells the IDE which one to show.
+        plan.targets.unshift({ id, label, preview, engine: 'wc', cmd: withPort(cmd), display, note, port: Number(PORT) });
+        return plan;
+    }
     if (cfg.env === 'python' || cfg.env === 'ml') return pythonPlan(cfg, dir, files);
     if (COMPILED_ENVS.has(cfg.env)) return compiledPlan(cfg);
     if (cfg.label === 'Empty project') {
