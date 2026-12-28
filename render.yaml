@@ -9,6 +9,8 @@ services:
     rootDir: collab-platform/server
     buildCommand: npm ci --omit=dev
     startCommand: node index.js
+    # A new version only gets visitors once it has its database
+    healthCheckPath: /api/health/ready
     envVars:
       - key: NODE_ENV
         value: production

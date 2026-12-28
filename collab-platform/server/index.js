@@ -8,6 +8,7 @@ const { createApp } = require('./app');
 const { createRealtime } = require('./realtime');
 const mediasoupManager = require('./mediasoup/mediasoupManager');
 const { runSkillDecay } = require('./workers/skillDecay');
+const { connect } = require('./utils/database');
 
 const app = createApp();
 const server = http.createServer(app);
@@ -18,19 +19,16 @@ app.set('socketio', io);
 // the API and Socket.IO see the request — see sandbox/hostRouter.js
 require('./sandbox/hostRouter').install(server);
 
-const mongoURI = process.env.MONGO_URI;
-if (mongoURI) {
-    mongoose.connect(mongoURI)
-        .then(() => {
-            console.log('MongoDB Connected...');
-            // Question bank: add any new hand-written questions, then keep low pools topped up
-            const bank = require('./questions/bank');
-            bank.seedBank()
-                .then(n => n && console.log(`[questions] Added ${n} seed questions to the bank`))
-                .catch(err => console.error('[questions] Seeding failed:', err.message));
-            bank.startTopUp();
-        })
-        .catch(err => console.error('MongoDB Connection Error:', err.message));
+if (process.env.MONGO_URI) {
+    connect(process.env.MONGO_URI).then(() => {
+        console.log('MongoDB Connected...');
+        // Question bank: add any new hand-written questions, then keep low pools topped up
+        const bank = require('./questions/bank');
+        bank.seedBank()
+            .then(n => n && console.log(`[questions] Added ${n} seed questions to the bank`))
+            .catch(err => console.error('[questions] Seeding failed:', err.message));
+        bank.startTopUp();
+    });
 }
 
 // A stray rejection should be logged, not crash every connected user's session

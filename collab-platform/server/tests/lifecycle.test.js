@@ -67,3 +67,27 @@ describe('stopping', () => {
         }
     });
 });
+
+describe('health checks', () => {
+    test('ready only while the database is there; alive either way', async () => {
+        const mongoose = require('mongoose');
+        assert.equal((await s.api.get('/api/health/ready')).status, 200);
+        await mongoose.disconnect();
+        const ready = await s.api.get('/api/health/ready');
+        assert.deepEqual([ready.status, ready.body.database], [503, false]);
+        assert.equal((await s.api.get('/api/health/live')).status, 200);
+        assert.equal((await s.api.get('/api/health')).body.db, false);
+
+        // Reconnects on its own, even if the first attempts fail
+        const log = { error: () => {} };
+        const open = mongoose.connect;
+        let calls = 0;
+        mongoose.connect = (...args) => (++calls < 2 ? Promise.reject(new Error('not yet')) : open.apply(mongoose, args));
+        try {
+            assert.equal(await require('../utils/database').connect(s.mongoUri, { log }), 2);
+        } finally {
+            mongoose.connect = open;
+        }
+        assert.equal((await s.api.get('/api/health/ready')).status, 200);
+    });
+});

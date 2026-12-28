@@ -1,7 +1,6 @@
 // app.js — the Express app: middleware and REST routes. Kept apart from index.js (start-up) so
 // tests can load the API without opening a port or connecting to anything.
 const express = require('express');
-const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
 require('./middleware/asyncErrors').install();
@@ -43,22 +42,14 @@ const createApp = () => {
         crossOriginResourcePolicy: { policy: 'cross-origin' }
     }));
     app.use(cors(corsOptions));
+    // Before the limits: a load balancer asks every few seconds
+    app.use('/api/health', require('./routes/health'));
     app.use('/api', limits.everything);
     installBodyParsers(app);
 
     // Basic health check endpoint
     app.get('/', (req, res) => {
         res.status(200).send('SkillSkirmish API is online and running.');
-    });
-
-    // Health check for the client's "waking up" banner, uptime monitors and the keep-awake workflow
-    app.get('/api/health', (req, res) => {
-        res.set('Cache-Control', 'no-store').json({
-            ok: true,
-            db: mongoose.connection.readyState === 1,
-            mode: require('./sandbox').getMode(),
-            uptime: Math.round(process.uptime())
-        });
     });
 
     // --- API ROUTES ---
