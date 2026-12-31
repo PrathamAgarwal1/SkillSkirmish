@@ -122,7 +122,7 @@ const BrowserPreviewWindow = ({ previewUrl, phase, onConsole, onClose, stlite })
     // The IDE page is cross-origin isolated (for the in-browser runtime). WebContainer previews are
     // built for that; other previews load as "credentialless" frames so they don't need COEP headers.
     const isWebContainer = /.webcontainer(-api)?.io$/.test((() => { try { return new URL(previewUrl).hostname; } catch { return ''; } })());
-    const isStarting = phase === 'preparing' || phase === 'installing' || phase === 'starting';
+    const isStarting = phase === 'waiting' || phase === 'preparing' || phase === 'installing' || phase === 'starting';
     const pathLabel = (() => {
         try {
             const u = new URL(address);

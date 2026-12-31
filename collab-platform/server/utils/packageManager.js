@@ -1,6 +1,8 @@
 // utils/packageManager.js — curated package suggestions per project type + name validation.
 // Installation itself happens inside the sandbox (utils/projectRunner.installPackage).
 
+const { GO_PACKAGE } = require('../sandbox/compiled');
+
 const NODE_WEB = {
     'axios': { version: '1.x', description: 'HTTP client — call APIs from the browser or server' },
     'zustand': { version: '5.x', description: 'Lightweight state management — simple hooks API' },
@@ -69,6 +71,18 @@ const PACKAGE_REGISTRY = {
         'expo-location': { version: 'SDK', description: 'GPS location' },
         '@react-native-async-storage/async-storage': { version: '2.x', description: 'Persistent key-value storage' },
         'axios': { version: '1.x', description: 'HTTP client' }
+    },
+    'Go API': {
+        'github.com/gin-gonic/gin': { version: '1.x', description: 'Web framework — routing, JSON, middleware' },
+        'github.com/golang-jwt/jwt/v5': { version: '5.x', description: 'JWT authentication tokens' },
+        'go.mongodb.org/mongo-driver/v2': { version: '2.x', description: 'MongoDB driver' },
+        'github.com/stretchr/testify': { version: '1.x', description: 'Assertions for tests' }
+    },
+    'Rust Program': {
+        'serde': { version: '1.x', description: 'Turn structs into JSON and back' },
+        'rand': { version: '0.x', description: 'Random numbers' },
+        'clap': { version: '4.x', description: 'Command-line arguments' },
+        'tokio': { version: '1.x', description: 'Async runtime for servers and network code' }
     }
 };
 
@@ -79,7 +93,7 @@ const VALID_PIP = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?((==|>=|<=|
 
 const isValidPackageName = (name) =>
     typeof name === 'string' && name.length > 0 && name.length <= 214 &&
-    (VALID_NPM.test(name.trim()) || VALID_PIP.test(name.trim()));
+    (VALID_NPM.test(name.trim()) || VALID_PIP.test(name.trim()) || GO_PACKAGE.test(name.trim()));
 
 const getPackageList = (projectType) => {
     const packages = PACKAGE_REGISTRY[projectType] || {};

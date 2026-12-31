@@ -1,16 +1,19 @@
 // runtime/pyodide.worker.js — Python in a Web Worker (Pyodide: CPython compiled to WebAssembly).
 //
 // Messages in:  init | files | run | api | listFiles
-// Messages out: ready | stream | status | input-request | result | done | error
+// Messages out: ready | stream | status | input-request | debug | result | done | error
 //
 // input() blocks on a SharedArrayBuffer until the IDE answers (needs cross-origin isolation, which
-// the IDE page has). Matplotlib figures are captured after each run and sent back as PNGs.
+// the IDE page has). The debugger (debugger.py) waits for its commands in the same way. Matplotlib figures are captured after each run and sent back as PNGs.
+import DEBUGGER from './debugger.py?raw';
+
 const PYODIDE_VERSION = '314.0.7';
 const INDEX_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 const PROJECT_DIR = '/home/pyodide/project';
 
 let pyodide = null;
 let stdinShared = null;   // { flag: Int32Array, len: Int32Array, data: Uint8Array }
+let debugShared = null;   // the same, for the debugger's commands
 let written = new Map();  // path -> content we wrote (to detect files the code created/changed)
 const installed = new Set();
 
@@ -18,7 +21,7 @@ const post = (msg) => self.postMessage(msg);
 
 // Python helpers: run code as a script or notebook cell, render values, capture figures, call web apps
 const HARNESS = String.raw`
-import sys, os, io, base64, json, traceback, importlib
+import sys, os, io, base64, json, traceback, importlib, contextlib
 from pyodide.code import eval_code_async
 
 PROJECT = ${JSON.stringify(PROJECT_DIR)}
@@ -59,7 +62,15 @@ def _ss_forget_project_modules():
         if f.startswith(PROJECT):
             del sys.modules[name]
 
-async def _ss_run(code, filename, mode, cwd=""):
+def _ss_debugger(filename, breakpoints):
+    import js
+    module = {}
+    exec(compile(js.ssDebuggerSource, "_ss_debugger.py", "exec"), module)
+    command = lambda text: json.loads(text) if text else None
+    return module["Debugger"](PROJECT, filename, lambda: command(js.ssDebugWait()), lambda: command(js.ssDebugPoll()),
+                    lambda event: js.ssDebugSend(json.dumps(event)), json.loads(breakpoints))
+
+async def _ss_run(code, filename, mode, cwd="", breakpoints=None):
     # Like Jupyter, notebooks run from their own folder (so "../data/x.csv" works)
     os.chdir(os.path.join(PROJECT, cwd) if cwd and os.path.isdir(os.path.join(PROJECT, cwd)) else PROJECT)
     if PROJECT not in sys.path:
@@ -70,8 +81,9 @@ async def _ss_run(code, filename, mode, cwd=""):
         _ss_forget_project_modules()
         ns = {"__name__": "__main__", "__file__": os.path.join(PROJECT, filename)}
     try:
-        value = await eval_code_async(code, globals=ns, filename=filename,
-                                      return_mode="last_expr" if mode == "cell" else "none")
+        with _ss_debugger(filename, breakpoints) if breakpoints else contextlib.nullcontext():
+            value = await eval_code_async(code, globals=ns, filename=filename,
+                                          return_mode="last_expr" if mode == "cell" else "none")
         return json.dumps({"ok": True, "value": _ss_repr(value) if mode == "cell" else None, "figures": _ss_figures()})
     except SystemExit as e:
         ok = e.code in (None, 0)
@@ -157,7 +169,7 @@ async def _ss_call_api(method, path, headers_json, body):
     return json.dumps({"status": r.status_code, "headers": list(r.headers.items()), "body": r.get_data(as_text=True)})
 `;
 
-async function init({ stdinBuffer, interruptBuffer }) {
+async function init({ stdinBuffer, interruptBuffer, debugBuffer }) {
     const { loadPyodide } = await import(/* @vite-ignore */ `${INDEX_URL}pyodide.mjs`);
     pyodide = await loadPyodide({ indexURL: INDEX_URL, env: { MPLBACKEND: 'Agg', HOME: '/home/pyodide' } });
     // Raw writes (not line-buffered) so prompts like input("Name? ") show before waiting for input
@@ -190,10 +202,31 @@ async function init({ stdinBuffer, interruptBuffer }) {
         }
         // autoEOF (default): each answer ends one read, so input() returns instead of waiting for more
     });
+    if (debugBuffer) {
+        debugShared = {
+            flag: new Int32Array(debugBuffer, 0, 1),
+            len: new Int32Array(debugBuffer, 4, 1),
+            data: new Uint8Array(debugBuffer, 8)
+        };
+    }
     if (interruptBuffer) pyodide.setInterruptBuffer(new Uint8Array(interruptBuffer));
     await pyodide.runPythonAsync(HARNESS);
     post({ type: 'ready', version: pyodide.version });
 }
+
+self.ssDebuggerSource = DEBUGGER;
+// Commands for the debugger. Called from Python (_ss_debugger).
+self.ssDebugPoll = () => {
+    if (Atomics.load(debugShared.flag, 0) === 0) return '';
+    const text = new TextDecoder().decode(debugShared.data.slice(0, debugShared.len[0]));
+    Atomics.store(debugShared.flag, 0, 0); // read: the page may write the next one
+    return text;
+};
+self.ssDebugWait = () => {
+    Atomics.wait(debugShared.flag, 0, 0); // returns right away when there is one already
+    return self.ssDebugPoll();
+};
+self.ssDebugSend = (json) => post({ type: 'debug', event: JSON.parse(json) });
 
 function writeFiles(files) {
     const FS = pyodide.FS;
@@ -251,12 +284,23 @@ async function installPackages({ code, requirements }) {
     }
 }
 
-async function run({ id, code, filename, mode, requirements, cwd }) {
+/** Reads a file that the code wrote for us, and removes it. */
+function takeFile(path) {
+    const full = `${PROJECT_DIR}/${path}`;
+    if (!pyodide.FS.analyzePath(full).exists) return '';
+    const text = pyodide.FS.readFile(full, { encoding: 'utf8' });
+    pyodide.FS.unlink(full);
+    return text;
+}
+
+// `packagesFrom`: more code whose imports are needed. `take`: a file to hand over after the run.
+async function run({ id, code, filename, mode, requirements, cwd, packagesFrom = [], take, breakpoints }) {
     try {
+        for (const source of packagesFrom) await installPackages({ code: source }).catch(() => {}); // doesn't parse: running it will tell
         await installPackages({ code, requirements });
-        const json = await pyodide.globals.get('_ss_run')(code, filename || '<cell>', mode || 'script', cwd || '');
+        const json = await pyodide.globals.get('_ss_run')(code, filename || '<cell>', mode || 'script', cwd || '', breakpoints ? JSON.stringify(breakpoints) : undefined);
         const result = JSON.parse(json);
-        post({ type: 'done', id, result, files: mode === 'cell' ? [] : changedFiles() });
+        post({ type: 'done', id, result, files: mode === 'cell' ? [] : changedFiles(), taken: take ? takeFile(take) : undefined });
     } catch (err) {
         post({ type: 'done', id, result: { ok: false, ename: 'Error', evalue: String(err.message || err), traceback: String(err.message || err), figures: [] }, files: [] });
     }

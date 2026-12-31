@@ -8,7 +8,13 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "sandbox:build": "node scripts/buildSandboxImages.js",
-    "smoke": "node scripts/smoke.js"
+    "sandbox:test": "node scripts/testSandboxes.js",
+    "smoke": "node scripts/smoke.js",
+    "check:deployment": "node scripts/checkDeployment.js",
+    "loadtest": "node scripts/loadtest.js",
+    "admin": "node scripts/admin.js",
+    "backup": "node scripts/backup.js backup",
+    "restore": "node scripts/backup.js restore"
   },
   "keywords": [],
   "author": "",
@@ -16,15 +22,19 @@
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
     "@huggingface/inference": "^4.13.10",
+    "@prometheus-io/client": "^0.16.1",
+    "@socket.io/redis-adapter": "^8.3.0",
     "adm-zip": "^0.5.18",
     "archiver": "^6.0.2",
     "axios": "^1.13.6",
     "bcryptjs": "^3.0.2",
+    "compression": "^1.8.2",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "express-rate-limit": "^8.3.0",
     "groq-sdk": "^0.37.0",
+    "helmet": "^9.0.0",
     "http-proxy": "^1.18.1",
     "http-proxy-middleware": "^3.0.5",
     "jsonwebtoken": "^9.0.2",
@@ -33,6 +43,7 @@
     "mongoose": "^8.19.1",
     "multer": "^2.1.1",
     "openai": "^6.2.0",
+    "redis": "^6.4.0",
     "socket.io": "^4.8.1",
     "sql.js": "^1.14.2",
     "tree-kill": "^1.2.2",
@@ -40,9 +51,12 @@
     "yjs": "^13.6.27"
   },
   "devDependencies": {
-    "nodemon": "^3.1.10"
+    "mongodb-memory-server-core": "^12.1.0",
+    "nodemon": "^3.1.10",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.3.2"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^22 || ^24 || >=26"
   }
 }

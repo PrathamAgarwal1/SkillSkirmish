@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import * as wc from '../../runtime/webcontainer';
 import * as python from '../../runtime/python';
+import * as cpp from '../../runtime/cpp';
 import { openInSnack } from '../../runtime/snack';
 import { STLITE_FILE, stliteRequirements } from '../../runtime/publish';
 import { importKaggle } from '../../runtime/kaggle';
 import { runGit } from '../../runtime/git/gitCli';
 import { deleteRepo } from '../../runtime/git/store';
+import { startRecording } from '../../runtime/recorder';
 
 /** Splits "a && b && c" at top-level && (not inside quotes). */
 const splitChain = (line) => {
@@ -26,7 +28,7 @@ const splitChain = (line) => {
 
 /**
  * Browser mode: runs the project in the user's own browser instead of a server sandbox.
- * JavaScript → WebContainer (Node.js + npm), Python → Pyodide, Streamlit → stlite, Expo → Snack.
+ * JavaScript → WebContainer (Node.js + npm), Python → Pyodide, C/C++ → Clang, Streamlit → stlite, Expo → Snack.
  * Mirrors the server-mode handlers in WindowManager so the toolbar/terminal work the same way.
  */
 const PY_PACKAGE = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9_,-]+\])?([<>=!~]=?[A-Za-z0-9.*+!-]+)?$/;
@@ -34,12 +36,21 @@ const NPM_PACKAGE = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(@[\w.^~<>=*-]+)?$/i;
 
 export default function useBrowserRuntime({
     enabled, projectId, projectName, runConfig,
-    addLog, addTerminalLog, setPreviewUrl, setShowBrowserWindow, setRunPhase, setIsProjectRunning,
+    addLog: writeConsole, addTerminalLog: writeTerminal, setPreviewUrl, setShowBrowserWindow, setRunPhase, setIsProjectRunning,
     setActiveFileProcessId, refreshFiles, openFile, user, onRunConfig
 }) {
     const devProc = useRef(null);        // running dev server / project process (WebContainer)
-    const fileProc = useRef(null);       // running file or terminal command: { kind: 'wc'|'py', handle }
+    const fileProc = useRef(null);       // running file or terminal command: { kind: 'wc'|'py'|'cpp', handle }
     const serverReadyOff = useRef(null);
+    const consoleRun = useRef(null);     // the project run being recorded (its output is in the console)
+    const terminalRun = useRef(null);    // the file run being recorded (in the terminal)
+    const addLog = useCallback((message, type) => { consoleRun.current?.add(message); writeConsole(message, type); }, [writeConsole]);
+    const addTerminalLog = useCallback((message, type) => { terminalRun.current?.add(message); writeTerminal(message, type); }, [writeTerminal]);
+    const record = useCallback((ref, run) => {
+        ref.current?.finish({ stopped: true }); // starting something new ends the one before
+        ref.current = startRecording({ projectId, ...run });
+        return ref.current;
+    }, [projectId]);
     const [apiTarget, setApiTarget] = useState(null);
     const [stlite, setStlite] = useState(null);
     const [figures, setFigures] = useState([]);
@@ -66,6 +77,7 @@ export default function useBrowserRuntime({
         devProc.current?.kill();
         if (fileProc.current?.kind === 'wc') fileProc.current.handle.kill();
         if (fileProc.current?.kind === 'py') python.stop();
+        if (fileProc.current?.kind === 'cpp') cpp.stop();
     }, [projectId]);
 
     const requireSupport = useCallback(() => {
@@ -75,9 +87,10 @@ export default function useBrowserRuntime({
     }, [supported, addLog]);
 
     /* ── Run a single file (terminal) ───────────────────────── */
-    const runPythonFile = useCallback(async (path) => {
+    const runPythonFile = useCallback(async (path, breakpoints) => {
         setActiveFileProcessId('py');
         fileProc.current = { kind: 'py' };
+        const run = record(terminalRun, { kind: 'file', label: path, target: path });
         let partial = '';
         const flush = (type) => { if (partial) { addTerminalLog(partial, type); partial = ''; } };
         const offStream = python.on('stream', ({ name, text }) => {
@@ -92,7 +105,7 @@ export default function useBrowserRuntime({
             const files = await python.syncFromServer(projectId);
             const code = files.find(f => f.path === path)?.content;
             if (code === undefined) throw new Error(`${path} not found`);
-            const { result, files: changed } = await python.run({ code, filename: path, mode: 'script', requirements });
+            const { result, files: changed } = await python.run({ code, filename: path, mode: 'script', requirements, breakpoints });
             flush('info');
             if (!result.ok && result.ename !== 'Restarted') {
                 addTerminalLog(result.ename === 'KeyboardInterrupt' ? 'Stopped' : (result.traceback || `${result.ename}: ${result.evalue}`), 'error');
@@ -107,14 +120,57 @@ export default function useBrowserRuntime({
                 refreshFiles();
             }
             addTerminalLog(result.ok ? '✓ Finished' : 'Process exited with an error', result.ok ? 'success' : 'error');
+            run.finish({ exitCode: result.ok ? 0 : 1, stopped: ['KeyboardInterrupt', 'Restarted'].includes(result.ename) });
         } catch (err) {
             addTerminalLog(`Error: ${err.message}`, 'error');
+            run.finish({ exitCode: 1 });
         } finally {
             offStream(); offInput(); offStatus();
             fileProc.current = null;
             setActiveFileProcessId(null);
         }
-    }, [projectId, requirements, addTerminalLog, setActiveFileProcessId, refreshFiles]);
+    }, [projectId, requirements, addTerminalLog, setActiveFileProcessId, refreshFiles, record]);
+
+    /** Compiles and runs a C/C++ program: { file, sources, includes, language }. */
+    const runCppProgram = useCallback(async (program) => {
+        setActiveFileProcessId('cpp');
+        const me = { kind: 'cpp' };
+        fileProc.current = me;
+        const run = record(terminalRun, { kind: 'file', label: program.file || program.sources[0], target: program.file || program.sources[0] });
+        let partial = '';
+        const flush = () => { if (partial) { addTerminalLog(partial, 'info'); partial = ''; } };
+        try {
+            addTerminalLog(`⚙️ Compiling ${program.sources.join(', ')} in your browser…`, 'info');
+            const { files } = (await axios.get(`/api/execute/snapshot/${projectId}`)).data;
+            const result = await cpp.run({
+                files,
+                program,
+                onStatus: (t) => addTerminalLog(`… ${t}`, 'info'),
+                onWarnings: (t) => addTerminalLog(t, 'warning'),
+                onInput: flush, // show the prompt before waiting
+                onOutput: (text, isError) => {
+                    const lines = (partial + text).split('\n');
+                    partial = lines.pop();
+                    if (lines.length) addTerminalLog(lines.join('\n'), isError ? 'error' : 'info');
+                }
+            });
+            flush();
+            if (result.compileError) addTerminalLog(`Doesn't compile:\n${result.compileError}`, 'error');
+            else if (result.error) addTerminalLog(result.error, 'error');
+            else if (!result.stopped) addTerminalLog(`Process exited with code ${result.code}`, result.code === 0 ? 'success' : 'error');
+            run.finish({ exitCode: result.compileError || result.error ? 1 : result.code, stopped: result.stopped });
+        } catch (err) {
+            flush();
+            addTerminalLog(`Error: ${err.message}`, 'error');
+            run.finish({ exitCode: 1 });
+        } finally {
+            // Pressing Run again stops this program and starts a new one: leave that one's state alone
+            if (fileProc.current === me) {
+                fileProc.current = null;
+                setActiveFileProcessId(null);
+            }
+        }
+    }, [projectId, addTerminalLog, setActiveFileProcessId, record]);
 
     const runInWebContainer = useCallback(async (cmd, { cwd = '', keepAsProcess = true } = {}) => {
         await wc.syncFromServer(projectId);
@@ -137,12 +193,68 @@ export default function useBrowserRuntime({
     const runFile = useCallback(async (path) => {
         const ext = path.split('.').pop().toLowerCase();
         if (ext === 'py') return runPythonFile(path);
+        if (cpp.EXTENSIONS.includes(ext)) {
+            // A file with a main() that belongs to the project is built with its helper files
+            const target = plan?.targets?.find(t => t.engine === 'cpp' && t.file === path);
+            return runCppProgram(target || { file: path, sources: [path], includes: [], language: ext === 'c' ? 'c' : 'cpp' });
+        }
+        if (['go', 'rs', 'java'].includes(ext)) {
+            return addTerminalLog(`.${ext} files need a SkillSkirmish server with Docker. This server runs code in your browser, which works for JavaScript, Python, C and C++.`, 'warning');
+        }
         if (!requireSupport()) return;
         const cmd = { js: 'node', mjs: 'node', cjs: 'node', ts: 'npx --yes tsx', sh: 'sh' }[ext];
         if (!cmd) return addTerminalLog(`Can't run .${ext} files in the browser`, 'warning');
+        const run = record(terminalRun, { kind: 'file', label: path, target: path });
         const code = await runInWebContainer(`${cmd} '${path.replace(/'/g, `'\\''`)}'`);
         addTerminalLog(`Process exited with code ${code}`, code === 0 ? 'success' : 'error');
-    }, [runPythonFile, runInWebContainer, addTerminalLog, requireSupport]);
+        run.finish({ exitCode: code });
+    }, [plan, runPythonFile, runCppProgram, runInWebContainer, addTerminalLog, requireSupport, record]);
+
+    /* ── Tests ──────────────────────────────────────────────── */
+    // How they went arrives as a recorded run, like in Docker mode (event run-recorded)
+    const runTests = useCallback(async (suite) => {
+        const python3 = suite.runtime === 'python';
+        if (!python3 && !requireSupport()) return { success: false, message: wc.unsupportedReason() };
+        const run = record(terminalRun, { kind: 'tests', label: suite.label, target: suite.id, format: suite.format, root: suite.root });
+        try {
+            if (python3) {
+                setActiveFileProcessId('py');
+                fileProc.current = { kind: 'py' };
+                let partial = '';
+                const off = [
+                    python.on('stream', ({ text }) => {
+                        const lines = (partial + text).split('\n');
+                        partial = lines.pop();
+                        lines.forEach(l => addTerminalLog(l, 'info'));
+                    }),
+                    python.on('status', (t) => addTerminalLog(`… ${t}`, 'info'))
+                ];
+                try {
+                    const files = await python.syncFromServer(projectId);
+                    const { result, taken } = await python.runTests({ files, cwd: suite.root, resultsFile: suite.file, requirements });
+                    if (partial) addTerminalLog(partial, 'info');
+                    if (!result.ok && result.ename !== 'SystemExit') addTerminalLog(result.traceback || result.evalue, 'error');
+                    run.finish({ exitCode: result.ok ? 0 : 1, stopped: ['KeyboardInterrupt', 'Restarted'].includes(result.ename), results: taken });
+                } finally {
+                    off.forEach(fn => fn());
+                    fileProc.current = null;
+                    setActiveFileProcessId(null);
+                }
+            } else {
+                await wc.syncFromServer(projectId);
+                await wc.installDependencies(plan?.install, { env: await env(), onLine: (l) => addTerminalLog(l, 'info') });
+                const file = suite.root ? `${suite.root}/${suite.file}` : suite.file;
+                await wc.takeFile(file); // from a run that was stopped
+                const code = await runInWebContainer(suite.cmd, { cwd: suite.root });
+                run.finish({ exitCode: code, results: await wc.takeFile(file) });
+            }
+            return { success: true };
+        } catch (err) {
+            addTerminalLog(`Error: ${err.message}`, 'error');
+            run.finish({ exitCode: 1 });
+            return { success: false, message: err.message };
+        }
+    }, [projectId, plan, requirements, env, record, runInWebContainer, addTerminalLog, setActiveFileProcessId, requireSupport]);
 
     /* ── Run the whole project (▶ Run) ──────────────────────── */
     const runProjectRef = useRef(null);
@@ -184,6 +296,8 @@ export default function useBrowserRuntime({
         if (target.engine === 'notebook') { openFile(target.file); return; }
         if (target.engine === 'api') { setApiTarget(target); return; }
         if (target.engine === 'python') { runPythonFile(target.file); return; }
+        if (target.engine === 'cpp') { addLog(`⚙️ Running ${target.file} in the terminal`, 'info'); runCppProgram(target); return; }
+        if (target.engine === 'unsupported') { addLog(target.reason, 'warning'); return; }
 
         if (target.engine === 'streamlit') {
             setIsProjectRunning(true);
@@ -203,6 +317,7 @@ export default function useBrowserRuntime({
         if (devProc.current) devProc.current.kill();
         setIsProjectRunning(true);
         setRunPhase('preparing');
+        const run = record(consoleRun, { kind: 'project', label: target.label, target: target.id });
         try {
             const vars = await env();
             addLog('⚡ Loading the project into your browser (WebContainer)…', 'info');
@@ -212,26 +327,32 @@ export default function useBrowserRuntime({
             setRunPhase('starting');
             serverReadyOff.current?.();
             serverReadyOff.current = await wc.onServerReady((port, url) => {
+                // With a front end and a back end, both open a port: only the front end is the preview
+                if (target.port && port !== target.port) return;
                 setPreviewUrl(url);
                 setShowBrowserWindow(true);
                 setRunPhase('running');
                 addLog(`✅ Live at ${url}`, 'success');
             });
-            addLog(`🚀 ${target.label}: ${target.cmd}`, 'info');
+            addLog(`🚀 ${target.label}: ${target.display || target.cmd}`, 'info');
+            if (target.note) addLog(`⚠️ ${target.note}`, 'warning');
             const handle = await wc.spawn(target.cmd, { cwd: cfgPlan?.root || '', env: vars, onLine: (l) => addLog(l, 'info') });
             devProc.current = handle;
             if (!target.preview) setRunPhase('running');
             const code = await handle.exit;
             if (devProc.current === handle) endProject(`Project process exited with code ${code}`, code === 0 ? 'success' : 'error');
+            run.finish({ exitCode: code });
         } catch (err) {
             endProject(`❌ ${err.message}`, 'error');
+            run.finish({ exitCode: 1 });
             setRunPhase('error');
         }
-    }, [runConfig, projectId, projectName, requirements, env, addLog, openFile, runPythonFile, endProject, requireSupport,
-        setIsProjectRunning, setRunPhase, setPreviewUrl, setShowBrowserWindow, refreshFiles, onRunConfig]);
+    }, [runConfig, projectId, projectName, requirements, env, addLog, openFile, runPythonFile, runCppProgram, endProject, requireSupport,
+        setIsProjectRunning, setRunPhase, setPreviewUrl, setShowBrowserWindow, refreshFiles, onRunConfig, record]);
     runProjectRef.current = runProject;
 
     const stopProject = useCallback(() => {
+        consoleRun.current?.finish({ stopped: true });
         if (devProc.current) { devProc.current.kill(); devProc.current = null; }
         endProject('Project stopped');
     }, [endProject]);
@@ -241,6 +362,7 @@ export default function useBrowserRuntime({
         const p = fileProc.current;
         if (!p) return false;
         if (p.kind === 'py') python.provideInput(input);
+        else if (p.kind === 'cpp') cpp.provideInput(input);
         else p.handle.write(`${input}\n`);
         return true;
     }, []);
@@ -248,12 +370,15 @@ export default function useBrowserRuntime({
     const stopFile = useCallback(() => {
         const p = fileProc.current;
         if (!p) return;
+        if (p.kind !== 'py') terminalRun.current?.finish({ stopped: true });
         if (p.kind === 'py') python.stop();
+        else if (p.kind === 'cpp') cpp.stop();
         else p.handle.kill();
         addTerminalLog('Process terminated', 'info');
     }, [addTerminalLog]);
 
     const install = useCallback(async (name) => {
+        if (['cpp', 'none'].includes(plan?.runtime)) return { success: false, message: 'Packages for this language can\'t be installed in the browser.' };
         if (plan?.runtime === 'python') {
             if (!PY_PACKAGE.test(name)) return { success: false, message: 'Invalid package name' };
             const files = (await axios.get(`/api/execute/snapshot/${projectId}`)).data.files;
@@ -380,7 +505,7 @@ export default function useBrowserRuntime({
     }, [projectId, refreshFiles]);
 
     return {
-        enabled, supported, runProject, stopProject, runFile, writeInput, stopFile, runCommand, install, sync,
+        enabled, supported, runProject, stopProject, runFile, debugFile: runPythonFile, runTests, writeInput, stopFile, runCommand, install, sync,
         onFileSaved, onFileDeleted, apiTarget, closeApi: () => setApiTarget(null), stlite, figures, clearFigures: () => setFigures([]),
         requirements
     };

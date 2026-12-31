@@ -25,6 +25,36 @@ const ENVIRONMENTS = {
         label: 'Python ML (Jupyter · pandas · scikit-learn · PyTorch · Kaggle)',
         image: 'skillskirmish/env-ml:1',
         dockerfile: 'ml'
+    },
+    fullstack: {
+        id: 'fullstack',
+        label: 'Python 3.12 + Node.js 22',
+        image: 'skillskirmish/env-fullstack:1',
+        dockerfile: 'fullstack'
+    },
+    go: {
+        id: 'go',
+        label: 'Go 1.26',
+        image: 'skillskirmish/env-go:1',
+        dockerfile: 'go'
+    },
+    rust: {
+        id: 'rust',
+        label: 'Rust (stable)',
+        image: 'skillskirmish/env-rust:1',
+        dockerfile: 'rust'
+    },
+    cpp: {
+        id: 'cpp',
+        label: 'C/C++ (GCC 14 · CMake)',
+        image: 'skillskirmish/env-cpp:1',
+        dockerfile: 'cpp'
+    },
+    java: {
+        id: 'java',
+        label: 'Java 21 (Maven · Gradle)',
+        image: 'skillskirmish/env-java:1',
+        dockerfile: 'java'
     }
 };
 
@@ -42,6 +72,8 @@ const LIMITS = {
     pids: int('SANDBOX_PIDS', 1024),
     idleMinutes: int('SANDBOX_IDLE_MINUTES', 30),
     maxWorkspaces: int('SANDBOX_MAX_WORKSPACES', 20),
+    // Sandboxes that may start and install at the same time; the others wait in line
+    parallelStarts: int('SANDBOX_PARALLEL_STARTS', 3),
     appMemory: process.env.DEPLOY_MEMORY || '512m',
     appCpus: process.env.DEPLOY_CPUS || '0.5',
     buildTimeoutMs: int('DEPLOY_BUILD_TIMEOUT_SECONDS', 900) * 1000

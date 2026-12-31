@@ -3,10 +3,11 @@
 //
 // JavaScript projects run in a WebContainer (real Node.js + npm in the browser tab), Python runs in
 // Pyodide (CPython compiled to WebAssembly: pandas, NumPy, scikit-learn, matplotlib...), Streamlit
-// apps run with stlite, and Expo apps can also open in Expo Snack for a real phone. Deploys are
+// apps run with stlite, C and C++ are compiled to WebAssembly with Clang, and Expo apps can also open in Expo Snack for a real phone. Deploys are
 // built in the browser and uploaded as static files.
 const fs = require('fs');
 const path = require('path');
+const { COMPILED_ENVS } = require('./compiled');
 
 const PORT = '3000';
 const withPort = (cmd) => cmd.replace(/\$PORT\b/g, PORT);
@@ -107,6 +108,28 @@ function pythonPlan(cfg, dir, files) {
     return { runtime: 'python', requirements, targets, deploy };
 }
 
+/**
+ * C and C++ compile to WebAssembly with Clang, in the browser. Go, Rust and Java compilers don't run in
+ * a browser, so those projects say what they need instead of showing an empty Run menu.
+ */
+function compiledPlan(cfg) {
+    const needsDocker = `${cfg.label} projects need a SkillSkirmish server with Docker. This server runs code in your browser, which works for JavaScript, Python, C and C++.`;
+    const deploy = { kind: null, reason: cfg.deploy.kind ? 'Free hosting serves static sites only. To host a server permanently, deploy the project on a server with Docker (see DEPLOYMENT.md).' : cfg.deploy.reason };
+    const unsupported = (t, reason) => ({ id: t.id, label: t.label, preview: false, engine: 'unsupported', reason });
+    if (cfg.env !== 'cpp') return { runtime: 'none', targets: cfg.targets.map(t => unsupported(t, needsDocker)), deploy };
+
+    const programs = cfg.targets.filter(t => t.native);
+    return {
+        runtime: 'cpp',
+        targets: programs.length
+            ? programs.map(t => (t.preview
+                ? unsupported(t, 'A C/C++ web server can\'t open a port in the browser. It needs a SkillSkirmish server with Docker.')
+                : { id: t.id, label: t.label, preview: false, engine: 'cpp', ...t.native }))
+            : cfg.targets.map(t => unsupported(t, 'No .c or .cpp file with a main function was found. CMake and make need a SkillSkirmish server with Docker.')),
+        deploy
+    };
+}
+
 /** Browser run plan for the IDE, from the regular run config (sandbox/runConfig.js). */
 function browserPlan(cfg, dir, files) {
     if (cfg.scaffold) {
@@ -119,7 +142,18 @@ function browserPlan(cfg, dir, files) {
             setup: { kind: cfg.scaffold.kind, summary: cfg.scaffold.summary }
         };
     }
+    if (cfg.services) {
+        const plan = browserPlan(cfg.single, dir, files);
+        // The browser can't run Node.js and Python side by side, so there only the main part runs
+        if (cfg.env !== 'node') return plan;
+        const { id, label, preview, cmd, display, note } = cfg.targets[0];
+        plan.install = cfg.install.map(s => ({ dir: s.dir, cmd: s.cmd }));
+        // Both services open a port. `port` tells the IDE which one to show.
+        plan.targets.unshift({ id, label, preview, engine: 'wc', cmd: withPort(cmd), display, note, port: Number(PORT) });
+        return plan;
+    }
     if (cfg.env === 'python' || cfg.env === 'ml') return pythonPlan(cfg, dir, files);
+    if (COMPILED_ENVS.has(cfg.env)) return compiledPlan(cfg);
     if (cfg.label === 'Empty project') {
         return { runtime: 'node', install: [], targets: [], deploy: { kind: null, reason: cfg.deploy.reason } };
     }

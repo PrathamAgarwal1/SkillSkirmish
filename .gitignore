@@ -11,3 +11,4 @@ yarn-error.log*
 collab-platform/server/projects/
 collab-platform/server/temp_uploads/
 collab-platform/server/deployments/
+collab-platform/server/backups/

@@ -4,10 +4,12 @@
 const fs = require('fs');
 const path = require('path');
 const { planScaffold } = require('./scaffold');
+const { detectServices } = require('./services');
+const { detectByManifest, detectLooseFiles, detectAnywhere, isBuildOutput } = require('./compiled');
 
 // Folders that are never part of the project's source (installs, caches, build output)
 const IGNORED_DIRS = new Set(['node_modules', '.git', '.pydeps', '.ss', '.next', '.expo', '__pycache__',
-    '.ipynb_checkpoints', '.venv', 'venv', '.cache', '.ss-site']);
+    '.ipynb_checkpoints', '.venv', 'venv', '.cache', '.ss-site', '.gradle']);
 
 const readText = (file) => {
     try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
@@ -25,7 +27,7 @@ const listFiles = (root, limit = 5000) => {
         for (const e of entries) {
             if (out.length >= limit) return;
             if (e.isDirectory()) {
-                if (!IGNORED_DIRS.has(e.name) && !e.name.startsWith('.')) walk(path.join(dir, e.name), rel ? `${rel}/${e.name}` : e.name);
+                if (!IGNORED_DIRS.has(e.name) && !e.name.startsWith('.') && !isBuildOutput(dir, e.name)) walk(path.join(dir, e.name), rel ? `${rel}/${e.name}` : e.name);
             } else {
                 out.push(rel ? `${rel}/${e.name}` : e.name);
             }
@@ -223,29 +225,49 @@ const scaffoldConfig = (plan) => ({
 
 /**
  * Returns { env, root, label, install: [{dir, cmd, sources, stampFile}], targets: [...], deploy: {...} }
- * (plus `scaffold` when the project needs a package.json created before it can run)
+ * (plus `scaffold` when the project needs a package.json created before it can run, and `services` when
+ * it has a front end and a back end that run together, see services.js)
  */
 function detectRunConfig(projectDir, projectType = '', projectName = 'my-app') {
     const files = listFiles(projectDir);
+    const single = detectSingle(projectDir, files, projectType, projectName);
+    if (single.scaffold || projectType === 'Machine Learning (Jupyter)') return single;
+    return detectServices(projectDir, files, single) || single;
+}
 
+/** How the project's main part runs on its own. */
+function detectSingle(projectDir, files, projectType, projectName) {
     const pkgFiles = files.filter(f => f.endsWith('package.json') && !f.includes('node_modules/'))
         .sort((a, b) => a.split('/').length - b.split('/').length);
     const hasPython = files.some(f => f.endsWith('.py') || f.endsWith('.ipynb')) || files.includes('requirements.txt');
 
+    // go.mod, Cargo.toml, pom.xml, CMakeLists.txt... at the top: a compiled project, even if it also
+    // carries web pages or scripts. (With a package.json next to it, the JavaScript side runs.)
+    const pythonApp = isPythonApp(projectDir, files, projectType);
+    if (!files.includes('package.json') && !pythonApp) {
+        const compiled = detectByManifest(projectDir, files);
+        if (compiled) return compiled;
+    }
+
     // No package.json anywhere but JavaScript code: React apps and code that imports npm packages get
     // set up first; a plain script without imports only if nothing else (site, Python) fits
-    const scaffold = pkgFiles.length === 0 && !isPythonApp(projectDir, files, projectType) ? planScaffold(projectDir, files, projectName) : null;
+    const scaffold = pkgFiles.length === 0 && !pythonApp ? planScaffold(projectDir, files, projectName) : null;
     if (scaffold && (scaffold.kind === 'react' || scaffold.server || scaffold.deps.length)) return scaffoldConfig(scaffold);
 
     // A site with index.html at the top (and no package.json there) is a static website, even if it
     // carries helper scripts (serve.py) or tooling in a subfolder — unless it's clearly a Python app.
-    if (files.includes('index.html') && !files.includes('package.json') && !isPythonApp(projectDir, files, projectType)) {
+    if (files.includes('index.html') && !files.includes('package.json') && !pythonApp) {
         return staticSite();
+    }
+    // Loose .go, .rs, .c, .cpp or .java files with a main function
+    if (pkgFiles.length === 0 && !hasPython) {
+        const compiled = detectLooseFiles(projectDir, files);
+        if (compiled) return compiled;
     }
     // Same, for a site inside a single folder, ignoring a script-less package.json at the top
     const siteDir = files.includes('index.html') ? '' : nestedSiteDir(files);
     if (siteDir && !files.includes(`${siteDir}/package.json`) && (!files.includes('package.json') || !hasScripts(projectDir)) &&
-        !isPythonApp(projectDir, files, projectType)) {
+        !pythonApp) {
         return staticSite(siteDir);
     }
 
@@ -253,6 +275,10 @@ function detectRunConfig(projectDir, projectType = '', projectName = 'my-app') {
         return detectNode(projectDir, files, pkgFiles[0]);
     }
     if (hasPython) return detectPython(projectDir, files, projectType);
+
+    // Compiled code in a subfolder, e.g. an uploaded "my-api/" folder
+    const compiled = detectAnywhere(projectDir, files);
+    if (compiled) return compiled;
 
     if (files.some(f => f.endsWith('.html'))) return staticSite();
     if (scaffold) return scaffoldConfig(scaffold);

@@ -95,9 +95,10 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 8px 12px;
-    background: var(--gh-2d2d30);
-    border-bottom: 1px solid var(--gh-3e3e42);
+    gap: 0.5rem;
+    padding: 0.8rem 1rem;
+    background: var(--gh-0d1117);
+    border-bottom: 1px solid var(--border-subtle);
     cursor: move;
     user-select: none;
     border-radius: 4px 4px 0 0;
@@ -309,12 +310,10 @@
 .console-controls {
     display: flex;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 4px 12px;
     border-top: 1px solid var(--gh-3e3e42);
     background: var(--gh-2d2d30);
     flex-shrink: 0;
-    height: 32px;
-    min-height: 32px;
 }
 
 .console-controls button {

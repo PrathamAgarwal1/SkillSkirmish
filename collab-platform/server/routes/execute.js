@@ -3,6 +3,7 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const limits = require('../middleware/limits');
 const path = require('path');
 const fs = require('fs');
 const archiver = require('archiver');
@@ -19,7 +20,7 @@ const { ensureParentFolders, upsertFile } = require('../utils/projectFiles');
 // Multer config for file/folder uploads (store in temp, then process)
 const upload = multer({
     dest: path.join(process.cwd(), 'temp_uploads'),
-    limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit
+    limits: { fileSize: 15 * 1024 * 1024, files: 100 } // a stored file can be at most 16 MB
 });
 
 const fromBody = (req) => req.body.projectId;
@@ -40,7 +41,7 @@ const serverSandboxOnly = (req, res, next) => {
     if (sandbox.getMode() !== 'browser') return next();
     res.status(409).json({ success: false, browserMode: true, message: 'Code runs in your browser on this server. Reload the IDE to switch to the in-browser runtime.' });
 };
-for (const route of ['/run-project', '/run-file', '/write-terminal', '/stop-process', '/run-command', '/install-package']) {
+for (const route of ['/run-project', '/run-file', '/run-tests', '/write-terminal', '/stop-process', '/run-command', '/install-package']) {
     router.post(route, serverSandboxOnly);
 }
 
@@ -69,13 +70,13 @@ router.get('/runtime-env/:projectId', auth, requireProjectAccess(fromParams), ha
 }));
 
 // ─── Run / stop the whole project ───────────────────────────
-router.post('/run-project', auth, requireProjectAccess(fromBody), handle(async (req, res) => {
+router.post('/run-project', auth, limits.run, requireProjectAccess(fromBody), handle(async (req, res) => {
     res.json(await runner.runProject(req.body.projectId, { targetId: req.body.target, userId: req.user.id, io: io(req) }));
 }));
 
 // Creates the package.json (and Vite files for React) for a JavaScript project that has none. Works in
 // browser mode too: the IDE then runs the project with the returned config.
-router.post('/setup', auth, requireProjectAccess(fromBody), handle(async (req, res) => {
+router.post('/setup', auth, limits.run, requireProjectAccess(fromBody), handle(async (req, res) => {
     res.json(await runner.setupProject(req.body.projectId, io(req)));
 }));
 
@@ -103,7 +104,7 @@ router.post('/sync', auth, requireProjectAccess(fromBody), handle(async (req, re
 }));
 
 // ─── Packages ───────────────────────────────────────────────
-router.post('/install-package', auth, requireProjectAccess(fromBody), handle(async (req, res) => {
+router.post('/install-package', auth, limits.run, requireProjectAccess(fromBody), handle(async (req, res) => {
     const packageName = typeof req.body.packageName === 'string' ? req.body.packageName.trim() : '';
     if (!isValidPackageName(packageName)) {
         return res.status(400).json({ success: false, message: 'Invalid package name' });
@@ -116,8 +117,19 @@ router.get('/packages/:projectType', auth, (req, res) => {
 });
 
 // ─── Single files & processes ──────────────────────────────
-router.post('/run-file', auth, requireProjectAccess(fromBody), handle(async (req, res) => {
+router.post('/run-file', auth, limits.run, requireProjectAccess(fromBody), handle(async (req, res) => {
     res.json(await runner.runFile(req.body.projectId, req.body.filePath, req.user.id, io(req)));
+}));
+
+// ─── Tests ──────────────────────────────────────────────────
+router.get('/tests/:projectId', auth, requireProjectAccess(fromParams), handle(async (req, res) => {
+    const plans = await runner.getTestPlans(req.params.projectId, io(req));
+    // In browser mode the IDE runs the tests itself, so it needs the commands too
+    res.json({ suites: sandbox.getMode() === 'browser' ? plans : plans.map(({ id, label }) => ({ id, label })) });
+}));
+
+router.post('/run-tests', auth, limits.run, requireProjectAccess(fromBody), handle(async (req, res) => {
+    res.json(await runner.runTests(req.body.projectId, req.body.suite, req.user.id, io(req)));
 }));
 
 // Processes are addressed by id; only members of the owning project may touch them.
@@ -138,7 +150,7 @@ router.post('/stop-process', auth, requireProcessAccess, handle(async (req, res)
 }));
 
 // ─── Terminal commands ─────────────────────────────────────
-router.post('/run-command', auth, requireProjectAccess(fromBody), handle(async (req, res) => {
+router.post('/run-command', auth, limits.run, requireProjectAccess(fromBody), handle(async (req, res) => {
     const { projectId, cwd = '' } = req.body;
     const command = typeof req.body.command === 'string' ? req.body.command.trim() : '';
     if (!command) return res.json({ success: false, output: '' });
@@ -172,7 +184,7 @@ router.post('/run-command', auth, requireProjectAccess(fromBody), handle(async (
 }));
 
 // ─── Download a folder of the project as ZIP ───────────────
-router.post('/download-git-clone', auth, requireProjectAccess(fromBody), async (req, res) => {
+router.post('/download-git-clone', auth, limits.download, requireProjectAccess(fromBody), async (req, res) => {
     try {
         const { projectId, pathToClone } = req.body;
         const relPath = sanitizeRelPath(pathToClone);
@@ -220,7 +232,7 @@ router.post('/download-git-clone', auth, requireProjectAccess(fromBody), async (
 
 // ─── Uploads ───────────────────────────────────────────────
 // Dependencies of uploaded projects install inside the sandbox on the next Run.
-router.post('/upload-files', auth, upload.array('files', 100), requireProjectAccess(fromBody), async (req, res) => {
+router.post('/upload-files', auth, limits.upload, upload.array('files', 100), requireProjectAccess(fromBody), async (req, res) => {
     const uploadedFiles = req.files || [];
     try {
         const { projectId } = req.body;
@@ -251,7 +263,7 @@ router.post('/upload-files', auth, upload.array('files', 100), requireProjectAcc
     }
 });
 
-router.post('/upload-files-json', auth, requireProjectAccess(fromBody), async (req, res) => {
+router.post('/upload-files-json', auth, limits.upload, requireProjectAccess(fromBody), async (req, res) => {
     try {
         const { projectId, files: fileList } = req.body;
         if (!Array.isArray(fileList) || fileList.length === 0) {
@@ -292,7 +304,7 @@ const KAGGLE_MAX_ZIP = 100 * 1024 * 1024;
 const KAGGLE_MAX_FILE = 15 * 1024 * 1024;
 const KAGGLE_MAX_TOTAL = 40 * 1024 * 1024;
 
-router.post('/kaggle', auth, requireProjectAccess(fromBody), handle(async (req, res) => {
+router.post('/kaggle', auth, limits.download, requireProjectAccess(fromBody), handle(async (req, res) => {
     const { projectId } = req.body;
     const source = String(req.body.source || '').trim()
         .replace(/^https?:\/\/(www\.)?kaggle\.com\//, '').replace(/^datasets\//, '').replace(/\/+$/, '');

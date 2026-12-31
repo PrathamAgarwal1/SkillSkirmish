@@ -3,17 +3,19 @@
 //
 //   npm run smoke -- https://your-api.onrender.com --client https://your-site.vercel.app
 //
+// --no-google: for an installation without Google sign-in.
 // Read-only: it only sends GET requests, and creates no accounts or data.
 const args = process.argv.slice(2);
 const flag = (name) => {
     const i = args.indexOf(name);
     return i >= 0 ? args.splice(i, 2)[1] : null;
 };
+const noGoogle = args.includes('--no-google') && !!args.splice(args.indexOf('--no-google'), 1);
 const client = (flag('--client') || '').replace(/\/+$/, '');
 const api = (args[0] || '').replace(/\/+$/, '');
 
 if (!/^https?:\/\//.test(api)) {
-    console.error('Usage: npm run smoke -- <api-url> [--client <website-url>]');
+    console.error('Usage: npm run smoke -- <api-url> [--client <website-url>] [--no-google]');
     process.exit(2);
 }
 
@@ -59,7 +61,7 @@ const get = (url, opts = {}) => fetch(url, { redirect: 'manual', signal: AbortSi
         expect(res.headers.get('cross-origin-embedder-policy') === 'credentialless', 'missing Cross-Origin-Embedder-Policy');
     });
 
-    await check('Google sign-in sends people back to the deployed server, not localhost', async () => {
+    if (!noGoogle) await check('Google sign-in sends people back to the deployed server, not localhost', async () => {
         const res = await get(`${api}/api/auth/google/login`, client ? { headers: { referer: `${client}/` } } : {});
         if (res.status === 500) throw new Error('Auth0 isn\'t configured (AUTH0_DOMAIN / AUTH0_CLIENT_ID)');
         const location = res.headers.get('location') || '';

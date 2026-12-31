@@ -2,6 +2,7 @@
 const Groq = require('groq-sdk');
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 const { HfInference } = require('@huggingface/inference');
+const { aiCalls } = require('../utils/metrics');
 
 // Initialize Groq Clients (supports rotation with GROQ_API_KEYS=key1,key2)
 const groqKeys = (process.env.GROQ_API_KEYS ? process.env.GROQ_API_KEYS.split(',') : (process.env.GROQ_API_KEY ? [process.env.GROQ_API_KEY] : [])).map(k => k.trim());
@@ -139,6 +140,18 @@ function resetUsageStats() {
    CORE AI CALL — Groq → Gemini fallback + token tracking
 --------------------------------------------------------- */
 async function callAI(messages, options = {}) {
+    const task = options.taskLabel || 'General';
+    try {
+        const answer = await callProviders(messages, options);
+        aiCalls.inc({ task, result: 'ok' });
+        return answer;
+    } catch (err) {
+        aiCalls.inc({ task, result: 'failed' });
+        throw err;
+    }
+}
+
+async function callProviders(messages, options) {
     const {
         temperature = 0.7,
         maxTokens = 2048,

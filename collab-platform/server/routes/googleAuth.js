@@ -4,8 +4,9 @@
 const express = require('express');
 const router = express.Router();
 const axios = require('axios');
-const jwt = require('jsonwebtoken');
+const { signSession } = require('../utils/tokens');
 const User = require('../models/User');
+const { blockReason, blockedMessage } = require('../utils/blocked');
 const { isAllowedOrigin, originOf } = require('../utils/origins');
 
 // The site that started the sign-in travels through Auth0 in the OAuth "state" parameter, so the
@@ -153,10 +154,11 @@ router.get('/callback', async (req, res) => {
             await user.save();
         }
 
-        // ----- Step 4: Generate JWT (same format as existing auth) -----
-        const payload = { user: { id: user.id } };
+        const reason = await blockReason(user.id);
+        if (reason !== null) return res.redirect(`${front}/#/login?error=${encodeURIComponent(blockedMessage(reason))}`);
 
-        const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: 36000 });
+        // ----- Step 4: Generate JWT (same format as existing auth) -----
+        const token = signSession(user.id);
 
         // ----- Step 5: Redirect to frontend with token -----
         res.redirect(`${front}/#/auth/google/callback?token=${token}`);

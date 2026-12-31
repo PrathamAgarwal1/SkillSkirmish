@@ -41,11 +41,21 @@ const DeploymentSchema = new Schema({
     // the project's team only (sandbox/appAccess.js)
     visibility: { type: String, enum: ['public', 'friends', 'private'], default: 'public' },
     visibilityOwner: { type: Schema.Types.ObjectId, ref: 'User' },
+    // Set by an admin: nobody can open the app, and its team can't publish or delete it.
+    // withAccount: taken down because its publisher was blocked, so it comes back with the account.
+    takenDown: {
+        at: Date,
+        reason: String,
+        by: { type: Schema.Types.ObjectId, ref: 'User' },
+        withAccount: Boolean
+    },
     views: { type: Number, default: 0 },
     likes: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     forks: { type: Number, default: 0 }
 }, { timestamps: true });
 
 DeploymentSchema.index({ 'gallery.listed': 1, status: 1 });
+// Blocking an account: which apps did it publish?
+DeploymentSchema.index({ 'versions.createdBy': 1 });
 
 module.exports = mongoose.model('Deployment', DeploymentSchema);

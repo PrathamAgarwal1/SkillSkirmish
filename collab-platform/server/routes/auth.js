@@ -2,30 +2,19 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const rateLimit = require('express-rate-limit');
 const User = require('../models/User');
 const auth = require('../middleware/auth');
+const limits = require('../middleware/limits');
+const { signSession } = require('../utils/tokens');
+const { blockReason, blockedMessage } = require('../utils/blocked');
 
-const TOKEN_TTL_SECONDS = 36000; // 10 hours
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,30}$/;
-
-// Slow down credential stuffing / brute force against login and register
-const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 20,
-    message: { msg: 'Too many attempts. Please try again in a few minutes.' },
-    standardHeaders: true,
-    legacyHeaders: false
-});
-
-const signToken = (userId) => jwt.sign({ user: { id: userId } }, process.env.JWT_SECRET, { expiresIn: TOKEN_TTL_SECONDS });
 
 router.get('/', auth, async (req, res) => {
     try {
         // req.user.id is attached by the auth middleware
-        const user = await User.findById(req.user.id).select('-password -auth0Sub');
+        const user = await User.findById(req.user.id).select('-password -auth0Sub +isAdmin');
         if (!user) return res.status(401).json({ msg: 'User no longer exists' });
         res.json(user);
     } catch (err) {
@@ -36,7 +25,7 @@ router.get('/', auth, async (req, res) => {
 
 // @route    POST api/auth/register
 // @desc     Register user
-router.post('/register', authLimiter, async (req, res) => {
+router.post('/register', limits.register, async (req, res) => {
     const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
@@ -58,7 +47,7 @@ router.post('/register', authLimiter, async (req, res) => {
         const user = new User({ username, email, password });
         await user.save();
 
-        res.json({ token: signToken(user.id) });
+        res.json({ token: signSession(user.id) });
     } catch (err) {
         // Unique index race: two sign-ups with the same email/username at once
         if (err.code === 11000) return res.status(400).json({ msg: 'Email or username already in use' });
@@ -69,7 +58,7 @@ router.post('/register', authLimiter, async (req, res) => {
 
 // @route    POST api/auth/login
 // @desc     Authenticate user & get token
-router.post('/login', authLimiter, async (req, res) => {
+router.post('/login', limits.loginPerIp, limits.loginPerAccount, async (req, res) => {
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
 
@@ -92,8 +81,11 @@ router.post('/login', authLimiter, async (req, res) => {
         if (!isMatch) {
             return res.status(400).json({ msg: 'Invalid Credentials' });
         }
+        // Only after the right password: others shouldn't learn that the account is blocked
+        const reason = await blockReason(user.id);
+        if (reason !== null) return res.status(403).json({ msg: blockedMessage(reason), blocked: true });
 
-        res.json({ token: signToken(user.id) });
+        res.json({ token: signSession(user.id) });
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server error');

@@ -49,6 +49,7 @@ const Navbar = () => {
                         ))}
                     </ul>
                     <div className="nav-user">
+                        {user?.isAdmin && <NavLink to="/admin" className="nav-theme" aria-label="Moderation" title="Moderation">🛡️</NavLink>}
                         <ThemeSwitch />
                         <NavLink to="/appearance" className="nav-theme" aria-label="Customize the look" title="Customize the look">🎨</NavLink>
                         <NavLink to="/profile" end className={({ isActive }) => `nav-profile${isActive ? ' active' : ''}`} aria-label="Your profile">

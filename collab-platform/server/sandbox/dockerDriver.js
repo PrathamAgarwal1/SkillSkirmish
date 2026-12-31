@@ -100,7 +100,17 @@ const countRunningWorkspaces = async () => {
  * Makes sure the project's workspace container exists, runs the right environment and is started.
  * Returns the host port its app port is published on.
  */
-const ensureWorkspace = async (projectId, envId, projectDir, onLog = () => {}) => {
+const ensureWorkspace = (projectId, envId, projectDir, onLog = () => {}) => {
+    // Two teammates at once would both create a container with the same name: the second one waits
+    const id = String(projectId);
+    const turn = (opening.get(id) || Promise.resolve()).then(() => openWorkspace(id, envId, projectDir, onLog));
+    const settled = turn.catch(() => {}).then(() => { if (opening.get(id) === settled) opening.delete(id); });
+    opening.set(id, settled);
+    return turn;
+};
+const opening = new Map(); // projectId -> the last request for its workspace
+
+const openWorkspace = async (projectId, envId, projectDir, onLog) => {
     const name = workspaceName(projectId);
     const image = await ensureImage(envId, onLog);
     const state = await inspectContainer(name);
@@ -169,8 +179,9 @@ const exec = ({ projectId, execId, cmd, cwd = '', env = {}, onData, onExit }) =>
 
 const killExec = async (projectId, execId) => {
     const pidFile = `/tmp/ss-exec-${execId}.pid`;
+    // `-s KILL`, not `-KILL`: dash (sh in these images) rejects `kill -KILL -- -PID`
     await docker(['exec', workspaceName(projectId), 'sh', '-c',
-        `p=$(cat ${pidFile} 2>/dev/null) && kill -KILL -- -$p 2>/dev/null; rm -f ${pidFile}`], { timeoutMs: 15000 });
+        `p=$(cat ${pidFile} 2>/dev/null) && kill -s KILL -- -$p 2>/dev/null; rm -f ${pidFile}`], { timeoutMs: 15000 });
     const child = execs.get(`${projectId}:${execId}`);
     if (child) child.kill('SIGKILL');
 };

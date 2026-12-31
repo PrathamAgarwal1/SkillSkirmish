@@ -15,6 +15,7 @@
 const Y = require('yjs');
 const { encodeStateAsUpdate, encodeStateVector, applyUpdate } = require('yjs');
 const File = require('../models/File');
+const { applyEdits } = require('../utils/textEdits');
 
 // In-memory store: docKey -> { ydoc, users: Set<socketId>, dirty: boolean, lastContent: string }
 const activeDocs = new Map();
@@ -55,6 +56,7 @@ async function getOrCreateDoc(projectId, fileId, initialContent = '') {
 
     // Mark dirty on any local update (from client sync)
     ydoc.on('update', () => {
+        if (!docEntry.dirty) docEntry.dirtySince = Date.now();
         docEntry.dirty = true;
     });
 
@@ -129,14 +131,21 @@ async function persistDoc(docKey) {
     const ytext = entry.ydoc.getText('monaco');
     const content = ytext.toString();
 
+    // Cleared before saving: an edit that arrives while the database is busy must mark it again
+    const { dirtySince } = entry;
+    entry.dirty = false;
     try {
         await File.findByIdAndUpdate(fileId, { content });
-        entry.dirty = false;
         console.log(`[collab] Persisted doc ${docKey}`);
     } catch (err) {
+        entry.dirty = true;
+        entry.dirtySince = dirtySince;
         console.error(`[collab] Error persisting doc ${docKey}:`, err.message);
     }
 }
+
+/** Saves every open document that has unsaved edits (before the server stops). */
+const persistAll = () => Promise.all([...activeDocs.keys()].map(persistDoc));
 
 /**
  * Persist and remove a document from memory.
@@ -158,6 +167,26 @@ function getDocContent(docKey) {
     const entry = activeDocs.get(docKey);
     if (!entry) return null;
     return entry.ydoc.getText('monaco').toString();
+}
+
+/**
+ * Changes an open document from the server: { content, update }, or null when nobody has it open.
+ * `update` is what the people in the document need. Changing the document (and not only the database)
+ * matters, because the open document is saved over the database later.
+ */
+function editDoc(docKey, edits) {
+    const entry = activeDocs.get(docKey);
+    if (!entry) return null;
+    const ytext = entry.ydoc.getText('monaco');
+    const { steps } = applyEdits(ytext.toString(), edits); // throws before anything has changed
+    const before = encodeStateVector(entry.ydoc);
+    entry.ydoc.transact(() => {
+        for (const { at, remove, insert } of steps) {
+            ytext.delete(at, remove);
+            ytext.insert(at, insert);
+        }
+    });
+    return { content: ytext.toString(), update: encodeStateAsUpdate(entry.ydoc, before) };
 }
 
 // --- PRESENCE TRACKING ---
@@ -264,7 +293,8 @@ function getActiveDocs() {
         result.push({
             docKey,
             userCount: entry.users.size,
-            dirty: entry.dirty
+            dirty: entry.dirty,
+            unsavedMs: entry.dirty ? Date.now() - entry.dirtySince : 0
         });
     }
     return result;
@@ -284,6 +314,7 @@ function startAutoSave() {
             }
         }
     }, AUTO_SAVE_INTERVAL);
+    autoSaveTimer.unref(); // don't keep a finished process (tests, scripts) alive
     console.log('[collab] Auto-save started (every 30s)');
 }
 
@@ -306,8 +337,10 @@ module.exports = {
     removeUserFromDoc,
     getDocUserCount,
     persistDoc,
+    persistAll,
     removeDoc,
     getDocContent,
+    editDoc,
     addUserToProject,
     removeUserFromProject,
     setUserActiveFile,

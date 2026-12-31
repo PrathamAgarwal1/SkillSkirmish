@@ -1,6 +1,7 @@
 // routes/assessment.js
 const express = require('express');
 const router = express.Router();
+const { acquire, release } = require('../utils/lease');
 const auth = require('../middleware/auth');
 const AssessmentSession = require('../models/AssessmentSession');
 const User = require('../models/User');
@@ -234,17 +235,18 @@ function questionPayload(q, type, questionNumber, poolSize) {
   };
 }
 
-// One submit/skip at a time per user, so a double-click can't grade the same question twice
-const busyUsers = new Set();
+// One submit/skip at a time per user, so a double-click can't grade the same question twice. Held in
+// the database, because the second click may reach another server. It ends by itself after a crash.
+const LOCK_MS = 2 * 60 * 1000;
 const withUserLock = (handler) => async (req, res) => {
-  if (busyUsers.has(req.user.id)) {
+  const lock = `assessment:${req.user.id}`;
+  if (!await acquire(lock, LOCK_MS)) {
     return res.status(429).json({ msg: 'Still processing your previous answer.' });
   }
-  busyUsers.add(req.user.id);
   try {
     await handler(req, res);
   } finally {
-    busyUsers.delete(req.user.id);
+    await release(lock);
   }
 };
 

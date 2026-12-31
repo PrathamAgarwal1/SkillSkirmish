@@ -1,6 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const limits = require('../middleware/limits');
+const { searchProject } = require('../utils/textSearch');
+const fileHistory = require('../utils/fileHistory');
+const { applyEdits, editsByFile } = require('../utils/textEdits');
+const { ask } = require('../utils/cluster');
 const File = require('../models/File');
 const fs = require('fs');
 const path = require('path');
@@ -70,14 +75,59 @@ const loadFileWithAccess = async (req, res, next) => {
 };
 // --------------------------------------
 
-// Get all files for a project
+// All files of a project, for the explorer. Without their contents: those are fetched one by one when
+// opened, or together by the in-browser runtime (/api/execute/snapshot).
 router.get('/project/:projectId', auth, requireProjectAccess(req => req.params.projectId), async (req, res) => {
     try {
-        const files = await File.find({ project: req.params.projectId }).sort({ path: 1 });
+        const files = await File.find({ project: req.params.projectId }).select('-content -__v').sort({ path: 1 }).lean();
         res.json(files);
     } catch (err) {
         console.error('Error fetching files:', err);
         res.status(500).json({ msg: 'Server Error' });
+    }
+});
+
+// Find text in the project's files
+router.get('/project/:projectId/search', auth, limits.search, requireProjectAccess(req => req.params.projectId), async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    if (q.trim().length < 2 || q.length > 200) return res.status(400).json({ msg: 'Search for 2 to 200 characters' });
+    try {
+        res.json(await searchProject(req.params.projectId, q, { matchCase: req.query.case === '1' }));
+    } catch (err) {
+        console.error('Search error:', err.message);
+        res.status(500).json({ msg: 'Server Error' });
+    }
+});
+
+// Replaces pieces of text in several files at once: { edits: [{ path, old, new }], note }.
+// Works on files that are open too: everyone in them sees the change. If one piece can't be found, nothing changes.
+router.post('/project/:projectId/edits', auth, limits.run, requireProjectAccess(req => req.params.projectId), async (req, res) => {
+    const { projectId } = req.params;
+    const byFile = editsByFile(req.body.edits);
+    if (!byFile) return res.status(400).json({ msg: 'edits must be a list of { path, old, new }' });
+    const note = typeof req.body.note === 'string' ? req.body.note.slice(0, 60) : '';
+    try {
+        const files = await File.find({ project: projectId, path: { $in: [...byFile.keys()] }, isFolder: { $ne: true } });
+        if (files.length !== byFile.size) return res.status(404).json({ msg: 'One of the files no longer exists' });
+        for (const file of files) applyEdits(file.content, byFile.get(file.path));
+
+        const io = req.app.get('socketio');
+        const changed = [];
+        for (const file of files) {
+            const edits = byFile.get(file.path);
+            const before = file.content;
+            const live = await ask(io, 'file:edit', projectId, file.id, JSON.stringify(edits));
+            file.content = live ?? applyEdits(file.content, edits).text;
+            await file.save();
+            await fileHistory.remember({ file, before, userId: req.user.id, note }).catch(err => console.error('File history error:', err.message));
+            syncToDisk(projectId, file.path, file.content);
+            changed.push({ id: file.id, path: file.path, content: file.content });
+        }
+        if (io) io.to(`project:${projectId}`).emit('files-changed', { projectId: String(projectId), changed: changed.map(f => f.path) });
+        res.json({ files: changed });
+    } catch (err) {
+        if (!err.status) console.error('Edit error:', err);
+        res.status(err.status || 500).json({ msg: err.status === 409 ? 'The files have changed in the meantime. Ask for a new fix.' : err.status ? err.message : 'Server Error' });
     }
 });
 
@@ -107,6 +157,17 @@ router.delete('/by-path', auth, requireProjectAccess(req => req.body.projectId),
 // Get a specific file by ID
 router.get('/:fileId', auth, loadFileWithAccess, (req, res) => {
     res.json(req.file);
+});
+
+// Earlier versions of a file, and what was in one of them
+router.get('/:fileId/versions', auth, loadFileWithAccess, async (req, res) => {
+    res.json(await fileHistory.list(req.file._id));
+});
+
+router.get('/:fileId/versions/:versionId', auth, loadFileWithAccess, async (req, res) => {
+    const version = isValidId(req.params.versionId) && await fileHistory.read(req.file._id, req.params.versionId);
+    if (!version) return res.status(404).json({ msg: 'Version not found' });
+    res.json(version);
 });
 
 // Create a new file or folder
@@ -181,8 +242,12 @@ router.put('/:fileId', auth, loadFileWithAccess, async (req, res) => {
         const file = req.file;
         if (file.isFolder) return res.status(400).json({ msg: 'Cannot write content to a folder' });
 
+        const before = file.content;
         file.content = typeof req.body.content === 'string' ? req.body.content : '';
         await file.save();
+        // Saving worked; a problem with the history shouldn't look like it didn't
+        await fileHistory.remember({ file, before, userId: req.user.id })
+            .catch(err => console.error('File history error:', err.message));
 
         syncToDisk(file.project, file.path, file.content, false);
         res.json(file);

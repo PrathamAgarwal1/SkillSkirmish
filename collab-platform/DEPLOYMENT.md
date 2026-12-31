@@ -1,6 +1,6 @@
 # Deploying SkillSkirmish
 
-There are two ways to host SkillSkirmish:
+There are two main ways to host SkillSkirmish, and [a third](#one-machine-with-docker-compose) between them. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it is built, and [LAUNCH.md](LAUNCH.md) has the checklist, updates, backups and what to do when something breaks.
 
 | | **Free** (Vercel + Render + MongoDB Atlas) | **Full** (your own server with Docker) |
 |---|---|---|
@@ -79,6 +79,48 @@ Peer-to-peer sends everyone's stream to everyone, so channels are capped at 10 p
 
 ---
 
+# One machine with Docker Compose
+
+Everything on one server, in browser mode, set up the way it scales: Caddy (HTTPS and the website), two or more api servers, the live server, MongoDB and Redis. You need Docker, two DNS names that point to the machine (such as `example.com` and `api.example.com`), and open ports 80 and 443.
+
+```bash
+git clone https://github.com/PrathamAgarwal1/SkillSkirmish.git
+cd SkillSkirmish/deploy
+cp .env.example .env                              # fill it in
+docker compose up -d --build --wait
+docker compose up -d --scale api=4 --no-recreate  # more api servers, whenever you need them
+docker compose --profile monitoring up -d         # Prometheus, on http://localhost:9090 of the machine
+```
+
+To try it on your own computer, use `SITE_ADDRESS=http://localhost` and `API_ADDRESS=http://api.localhost`.
+
+The website and the API need **different addresses**. Published projects are served by the API, and on the website's own address their code could read visitors' sign-in tokens.
+
+## Admins
+
+Admins see reports, take down apps and block accounts on `/admin`. The rights are given with a command in `server/`, with `MONGO_URI` set to your database. For a free host without a command line, run it on your own computer.
+
+```bash
+npm run admin -- grant <username>     # also: revoke <username>, list
+docker compose exec api node scripts/admin.js grant <username>   # with Docker Compose
+```
+
+## Settings for size and monitoring
+
+These work with every kind of hosting. All are optional.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SERVER_ROLE` | `all` | `api` or `live` when the work is split over several servers. Both need `REDIS_URL`. Run one `live`. |
+| `REDIS_URL` | – | Lets servers talk to each other and share the rate-limit counters. Not needed for one server. |
+| `SANDBOX_PARALLEL_STARTS` | `3` | How many projects may start their sandbox at once. The others wait in line. |
+| `MAX_REQUESTS_PER_MINUTE` | `1500` | Per address, for all requests together |
+| `METRICS_TOKEN` | – | Turns on `GET /api/metrics` for Prometheus (`Authorization: Bearer <token>`) |
+| `LOG_FORMAT` | `json` in production | `text` for logs that are easier to read by eye |
+| `LOG_REQUESTS` | – | `1` logs every request, not only those that failed or took over 2 seconds |
+
+---
+
 # Full hosting: VPS with Docker
 
 This part of the guide sets up the whole platform on one Linux server with Docker:
@@ -128,7 +170,7 @@ sudo -iu skillskirmish
 git clone https://github.com/PrathamAgarwal1/SkillSkirmish.git
 cd SkillSkirmish/collab-platform/server
 npm ci --omit=dev
-npm run sandbox:build        # Node.js 22, Python 3.12 and ML (Jupyter/pandas/PyTorch/Kaggle); ~10–20 min
+npm run sandbox:build        # all environments (Node.js, Python, ML, Python + Node.js, Go, Rust, C/C++, Java); ~15–30 min
 ```
 
 Images are built automatically on first use if you skip this, but then the first person to run a project waits for the build.

@@ -11,10 +11,17 @@ import NotebookWindow from './NotebookWindow';
 import ApiTesterWindow from './ApiTesterWindow';
 import useBrowserRuntime from './useBrowserRuntime';
 import KaggleImportModal from './KaggleImportModal';
+import GoToPanel from './GoToPanel';
+import RunsPanel from './RunsPanel';
+import TestsPanel from './TestsPanel';
+import FixPanel from './FixPanel';
+import DebugPanel from './DebugPanel';
+import useDebugger from './useDebugger';
+import * as python from '../../runtime/python';
 import { socket } from '../../socket'; // Import the global socket instance
 import './IDEStyles.css';
 
-const RUNNABLE_EXTS = ['js', 'mjs', 'cjs', 'ts', 'py', 'sh'];
+const RUNNABLE_EXTS = ['js', 'mjs', 'cjs', 'ts', 'py', 'sh', 'go', 'rs', 'java', 'c', 'cpp', 'cc', 'cxx'];
 
 const WindowManager = ({ projectId, projectType = 'React App', projectName, roomId, user }) => {
     const [currentFile, setCurrentFile] = useState(null);
@@ -52,6 +59,11 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     const [selectedTarget, setSelectedTarget] = useState('');
     const [showDeploy, setShowDeploy] = useState(false);
     const [showKaggle, setShowKaggle] = useState(false);
+    const [goTo, setGoTo] = useState(null);       // null | 'files' | 'text': the search window
+    const [runs, setRuns] = useState(null);       // null | { initial }: the window with past runs
+    const [tests, setTests] = useState(null);     // null | { autoRun }: the tests window
+    const [fixing, setFixing] = useState(null);   // the failed run to fix with AI
+    const [reveal, setReveal] = useState(null);   // { path, line, column }: where the editor should jump to
     const activeFileProcessRef = useRef(null);
 
     // Keep only the newest console lines so long-running dev servers don't bog down the UI
@@ -195,6 +207,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         const handleProjectStopped = ({ projectId: pid, exitCode }) => {
             if (pid === projectId) {
                 setIsProjectRunning(false);
+                setActiveFileProcessId(id => (id === `run-${projectId}` ? null : id));
                 addLog(`Project process exited with code ${exitCode}`, exitCode === 0 ? 'success' : 'error');
             }
         };
@@ -202,7 +215,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         // Listener for File Execution Output - Goes to BOTH Terminal AND Console
         const handleTerminalOutput = (data) => {
             if (!data) return;
-            const { processId, message, type } = data;
+            const { message, type } = data;
             if (message && message.trim()) {
                 addTerminalLog(message, type || 'info');
                 // Also route to Console panel so console.log appears there
@@ -229,7 +242,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         const handleStatus = (status) => {
             if (status.projectId !== projectId) return;
             setRunPhase(status.phase || 'stopped');
-            setIsProjectRunning(['preparing', 'installing', 'starting', 'running'].includes(status.phase));
+            setIsProjectRunning(['waiting', 'preparing', 'installing', 'starting', 'running'].includes(status.phase));
             if (status.previewUrl) setPreviewUrl(status.previewUrl);
             if (status.phase === 'stopped') setPreviewUrl('');
         };
@@ -287,11 +300,29 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         const file = res.data.find(f => f.path === filePath);
         if (file) handleSelectFile(file);
     }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+    const openAt = (path, line, column = 1) => {
+        setReveal(line ? { path, line, column } : null);
+        if (path !== currentFile?.path) openFileByPath(path);
+    };
     const rt = useBrowserRuntime({
         enabled: browserMode, projectId, projectName, runConfig,
         addLog, addTerminalLog, setPreviewUrl, setShowBrowserWindow, setRunPhase, setIsProjectRunning,
         setActiveFileProcessId, refreshFiles, openFile: openFileByPath, user, onRunConfig: setRunConfig
     });
+
+    const dbg = useDebugger({ projectId, onPause: (frame) => openAt(frame.path, frame.line) });
+
+    // Ctrl+P: find a file. Ctrl+Shift+F: find text in all files. Taken before the editor sees the key.
+    useEffect(() => {
+        const onKey = (e) => {
+            if (!(e.ctrlKey || e.metaKey) || e.code !== (e.shiftKey ? 'KeyF' : 'KeyP')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setGoTo(e.shiftKey ? 'text' : 'files');
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, []);
 
     // Keyboard Shortcuts
     useEffect(() => {
@@ -511,11 +542,11 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     };
 
     // --- Run Whole Project ---
-    const handleRunProject = async () => {
+    const handleRunProject = async (targetId = selectedTarget) => {
         if (browserMode) {
             if (currentFile && isDirty) await handleSaveFile(fileContent);
             setConsoleLogs([]);
-            return rt.runProject(selectedTarget);
+            return rt.runProject(targetId);
         }
         setIsProjectRunning(true);
         setRunPhase('preparing');
@@ -529,7 +560,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         try {
             const response = await axios.post('/api/execute/run-project', {
                 projectId,
-                target: selectedTarget || undefined
+                target: targetId || undefined
             });
 
             if (response.data.success) {
@@ -540,6 +571,9 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                     // The browser view shows a "starting…" page until the app answers
                     setPreviewUrl(url);
                     setShowBrowserWindow(true);
+                } else {
+                    // A terminal program: what's typed in the terminal goes to it
+                    setActiveFileProcessId(response.data.processId);
                 }
             } else {
                 addLog(`❌ Failed to start: ${response.data.message}`, 'error');
@@ -564,13 +598,13 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     };
 
     // --- Run Single File ---
-    const handleRunFile = async () => {
-        if (!currentFile || !currentFile.path) {
+    const handleRunFile = async (filePath = currentFile?.path) => {
+        if (!filePath) {
             addTerminalLog('Please select a file to run first.', 'warning');
             return;
         }
 
-        const ext = currentFile.path.split('.').pop();
+        const ext = filePath.split('.').pop();
         if (!RUNNABLE_EXTS.includes(ext)) {
             addTerminalLog(`Only ${RUNNABLE_EXTS.map(e => '.' + e).join(', ')} files can be run directly — use ▶ Run for web apps.`, 'warning');
             return;
@@ -580,14 +614,14 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         if (isDirty) await handleSaveFile(fileContent);
 
         // Clear terminal logs and show running indicator
-        setTerminalLogs([{ message: `$ Running ${currentFile.path}...`, type: 'info' }]);
-        addLog(`▶ Running file: ${currentFile.path}`, 'info');
-        if (browserMode) return rt.runFile(currentFile.path);
+        setTerminalLogs([{ message: `$ Running ${filePath}...`, type: 'info' }]);
+        addLog(`▶ Running file: ${filePath}`, 'info');
+        if (browserMode) return rt.runFile(filePath);
 
         try {
             const response = await axios.post('/api/execute/run-file', {
                 projectId,
-                filePath: currentFile.path,
+                filePath: filePath,
                 roomId
             });
 
@@ -602,9 +636,61 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         }
     };
 
+    // Python runs in the browser here, also on a server with Docker: that is where the debugger is
+    const handleDebugFile = async () => {
+        const { path } = currentFile;
+        if (isDirty) await handleSaveFile(fileContent);
+        setTerminalLogs([{ message: `$ Debugging ${path}...`, type: 'info' }]);
+        await dbg.run(breakpoints => rt.debugFile(path, breakpoints));
+    };
+
+    // F8 go on, F10 next line, F11 into a function, Shift+F11 out of it. Only while something is paused.
+    const { send: sendDebug, session: debugSession } = dbg;
+    const canStep = debugSession?.status === 'paused';
+    const crashed = debugSession?.reason === 'error';
+    useEffect(() => {
+        if (!canStep) return undefined;
+        const onKey = (e) => {
+            const cmd = { F8: 'continue', F10: 'over', F11: e.shiftKey ? 'out' : 'in' }[e.key];
+            if (!cmd) return;
+            e.preventDefault(); // F11 is full screen otherwise
+            e.stopPropagation();
+            if (!crashed || cmd === 'continue') sendDebug(cmd);
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [canStep, crashed, sendDebug]);
+
+    /** Runs the same thing as an earlier run (a summary from the run history). */
+    const rerun = (run) => {
+        if (run.kind === 'tests') setTests({ autoRun: run.target });
+        else if (run.kind === 'file') handleRunFile(run.target);
+        else handleRunProject(run.target);
+    };
+
+    /** After an AI fix was applied: `changed` are the files as they are now. An open one updates by itself. */
+    const handleFixed = (changed, again) => {
+        addLog(`✨ Changed ${changed.map(f => f.path).join(', ')}`, 'success');
+        if (browserMode) changed.forEach(f => rt.onFileSaved(f.path, f.content));
+        if (again) rerun(fixing);
+    };
+
+    const handleRunTests = async (suite) => {
+        if (currentFile && isDirty) await handleSaveFile(fileContent);
+        setTerminalLogs([{ message: `$ Running ${suite.label}...`, type: 'info' }]);
+        if (browserMode) return rt.runTests(suite);
+        try {
+            const { data } = await axios.post('/api/execute/run-tests', { projectId, suite: suite.id });
+            if (data.success) setActiveFileProcessId(data.processId);
+            return data;
+        } catch (err) {
+            return { success: false, message: err.response?.data?.message || err.message };
+        }
+    };
+
     const handleStopFile = async () => {
         if (!activeFileProcessId) return;
-        if (browserMode) return rt.stopFile();
+        if (browserMode || dbg.session) return rt.stopFile();
         await cleanupProcess(activeFileProcessId);
     };
 
@@ -615,7 +701,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
         }
 
         addTerminalLog(input, 'input'); // Echo input
-        if (browserMode) { rt.writeInput(input); return; }
+        if (browserMode || dbg.session) { rt.writeInput(input); return; }
 
         try {
             await axios.post('/api/execute/write-terminal', {
@@ -721,6 +807,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
     };
 
     const phaseLabel = {
+        waiting: '⏳ Waiting in line…',
         preparing: '⏳ Preparing sandbox…',
         installing: '📦 Installing dependencies…',
         starting: '🚀 Starting…',
@@ -784,7 +871,7 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                                 {targets.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
                             </select>
                         )}
-                        <button onClick={handleRunProject} disabled={isProjectRunning || (runConfig && targets.length === 0)} title={browserMode ? 'Run the project in your browser' : 'Run the project in its sandbox'}>
+                        <button onClick={() => handleRunProject()} disabled={isProjectRunning || (runConfig && targets.length === 0)} title={browserMode ? 'Run the project in your browser' : 'Run the project in its sandbox'}>
                             ▶ Run
                         </button>
                         <button onClick={handleStopProject} disabled={!isProjectRunning} style={{ background: 'var(--gh-c74c3c)' }} title="Stop project">
@@ -804,17 +891,21 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
 
                     {/* Run File Control */}
                     <button
-                        onClick={handleRunFile}
+                        onClick={() => handleRunFile()}
                         disabled={!currentFile || (currentFile.path && !RUNNABLE_EXTS.includes(currentFile.path.split('.').pop())) || !!activeFileProcessId}
                         style={{
-                            background: !!activeFileProcessId ? 'var(--gh-3c3c3c)' : 'var(--gh-d7ba7d)',
-                            color: !!activeFileProcessId ? 'var(--gh-cccccc)' : 'var(--gh-1e1e1e)',
-                            cursor: !!activeFileProcessId ? 'wait' : 'pointer'
+                            background: activeFileProcessId ? 'var(--gh-3c3c3c)' : 'var(--gh-d7ba7d)',
+                            color: activeFileProcessId ? 'var(--gh-cccccc)' : 'var(--gh-1e1e1e)',
+                            cursor: activeFileProcessId ? 'wait' : 'pointer'
                         }}
-                        title={!!activeFileProcessId ? "File is currently running..." : "Run currently selected file (Ctrl+B)"}
+                        title={activeFileProcessId ? "File is currently running..." : "Run currently selected file (Ctrl+B)"}
                     >
-                        {!!activeFileProcessId ? 'Running...' : '▶ Run File'}
+                        {activeFileProcessId ? 'Running...' : '▶ Run File'}
                     </button>
+
+                    {currentFile?.path?.endsWith('.py') && python.canUseInput() && !activeFileProcessId && (
+                        <button onClick={handleDebugFile} title="Run this file line by line. Click next to a line number to choose where it stops.">🐞 Debug</button>
+                    )}
 
                     {/* Stop File Control */}
                     {activeFileProcessId && (
@@ -837,6 +928,8 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                     {['ml', 'python'].includes(runConfig?.env) && (
                         <button onClick={() => setShowKaggle(true)} title="Import a Kaggle dataset into data/">📥 Kaggle</button>
                     )}
+
+                    <button onClick={() => setGoTo('text')} title="Find files (Ctrl+P) or text in all files (Ctrl+Shift+F)">🔍 Search</button>
 
                     <button onClick={handleSyncFiles} title={browserMode ? 'Save files created or changed by terminal commands back to the project' : 'Sync files changed inside the sandbox (e.g. notebooks saved in JupyterLab)'}>
                         ⇅ Sync
@@ -926,14 +1019,17 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                     onSaveFile={handleSaveFile}
                     projectId={projectId}
                     user={user}
-                    language="javascript"
+                    dbg={dbg}
+                    reveal={reveal?.path === currentFile?.path ? reveal : null}
                 />
                 )}
 
                 {/* Right Column: Console & Terminal Split */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1 }}>
+                    {dbg.session && <DebugPanel dbg={dbg} onStop={handleStopFile} onOpen={openAt} />}
+
                     {/* Top: Project Console */}
-                    <div style={{
+                    {!dbg.session && <div style={{
                         flex: panelCollapsed.console ? '0 0 36px' : 1,
                         display: 'flex', flexDirection: 'column', overflow: 'hidden',
                         transition: 'flex 0.25s ease'
@@ -941,11 +1037,13 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
                         <ConsoleWindow
                             logs={consoleLogs}
                             onClearLogs={handleClearLogs}
+                            onShowRuns={() => setRuns({})}
+                            onShowTests={() => setTests({})}
                             isRunning={isProjectRunning}
                             collapsed={panelCollapsed.console}
                             onToggleCollapse={() => togglePanel('console')}
                         />
-                    </div>
+                    </div>}
 
                     {/* Bottom: Interactive Terminal */}
                     <div style={{
@@ -982,6 +1080,16 @@ const WindowManager = ({ projectId, projectType = 'React App', projectName, room
 
             {showDeploy && (
                 <DeployPanel projectId={projectId} projectName={projectName} runConfig={runConfig} onClose={() => setShowDeploy(false)} />
+            )}
+
+            {runs && <RunsPanel projectId={projectId} initial={runs.initial} onRerun={rerun} onOpen={openAt} onFix={setFixing} onClose={() => setRuns(null)} />}
+
+            {tests && <TestsPanel projectId={projectId} autoRun={tests.autoRun} onRun={handleRunTests} onOpen={openAt} onFix={setFixing} onClose={() => setTests(null)} />}
+
+            {fixing && <FixPanel projectId={projectId} run={fixing} onApplied={handleFixed} onClose={() => setFixing(null)} />}
+
+            {goTo && (
+                <GoToPanel projectId={projectId} files={files} mode={goTo} onMode={setGoTo} onOpen={openAt} onClose={() => setGoTo(null)} />
             )}
 
             {showKaggle && (

@@ -6,13 +6,13 @@ const Room = require('../models/Room');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const Message = require('../models/Message');
-const File = require('../models/File');
 const fs = require('fs');
 // Import the template manager to create File documents correctly
 const { createProjectFiles } = require('../utils/templateManager');
 const { isValidId, isRoomMember, getProjectDir } = require('../utils/access');
-const { stopAllForProject } = require('../utils/projectRunner');
-const { destroyDeployment } = require('../services/deployService');
+const { ask } = require('../utils/cluster');
+const { deleteProjectData } = require('../utils/projectData');
+const { emitToUser } = require('../realtime/users');
 const { encrypt, decrypt, validateKey } = require('../utils/secrets');
 
 const PROJECT_TYPES = Project.schema.path('projectType').enumValues;
@@ -117,26 +117,12 @@ router.post('/', [auth, checkRoomAccess], async (req, res) => {
         // --- NOTIFICATION LOGIC ---
         const sender = await User.findById(req.user.id).select('username');
         const io = req.app.get('socketio');
-        const userSocketMap = req.app.get('userSocketMap');
 
-        // Notify other members
-        if (room.members && room.members.length > 0) {
-            for (const memberId of room.members) {
-                if (memberId.toString() !== req.user.id) {
-                    const message = `${sender.username} created project "${project.name}" in "${room.name}"`;
-
-                    // Save Notification
-                    const notification = new Notification({ user: memberId, message, type: 'info' });
-                    await notification.save();
-
-                    // Send Socket Event
-                    const socketId = userSocketMap[memberId.toString()];
-                    if (socketId) {
-                        io.to(socketId).emit('new-notification', notification);
-                    }
-                }
-            }
-        }
+        // Notify other members: one write for all of them
+        const message = `${sender.username} created project "${project.name}" in "${room.name}"`;
+        const others = room.members.filter(id => !id.equals(req.user.id));
+        const notifications = await Notification.insertMany(others.map(user => ({ user, message, type: 'info' })));
+        for (const n of notifications) emitToUser(io, n.user, 'new-notification', n);
 
         // Notify room for real-time update
         io.to(roomId).emit('room-update');
@@ -181,13 +167,13 @@ router.delete('/:id', [auth, checkRoomAccess], async (req, res) => {
         }
 
         // Remove everything the project owns: running processes, files in the DB and on disk
-        await stopAllForProject(project._id);
-        await destroyDeployment(project._id);
-        await File.deleteMany({ project: project._id });
+        const io = req.app.get('socketio');
+        await ask(io, 'project:stop', project._id);
+        await ask(io, 'deployment:destroy', project._id);
+        await deleteProjectData([project._id]);
         await project.deleteOne();
         fs.rm(getProjectDir(project._id), { recursive: true, force: true }, () => {});
 
-        const io = req.app.get('socketio');
         io.to(room._id.toString()).emit('room-update');
 
         res.json({ msg: 'Project removed' });

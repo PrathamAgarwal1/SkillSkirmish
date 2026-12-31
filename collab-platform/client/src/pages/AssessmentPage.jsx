@@ -1,14 +1,12 @@
-import React, { useState, useEffect, useContext, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import AuthContext from '../context/AuthContext';
-import Editor from '@monaco-editor/react';
+import Editor from '../editor';
 import { useEditorTheme } from '../utils/theme';
 
 const AssessmentPage = () => {
     const editorTheme = useEditorTheme();
     const { skill } = useParams();
-    const { user } = useContext(AuthContext);
     const navigate = useNavigate();
 
     // --- State ---

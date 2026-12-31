@@ -1,0 +1,47 @@
+.runs-backdrop { position: fixed; inset: 0; z-index: 2600; background: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.runs-panel { width: 100%; max-width: 1000px; height: 75vh; display: flex; flex-direction: column; background: var(--gh-252526); border: 1px solid var(--gh-3e3e42); border-radius: 8px; overflow: hidden; color: var(--gh-cccccc); font-size: 13px; }
+.runs-panel header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--gh-3e3e42); }
+.runs-panel header h3 { margin: 0; flex: 1; font-size: 14px; }
+.runs-panel > p { margin: 0; padding: 14px; }
+.runs-body { flex: 1; min-height: 0; display: flex; }
+.runs-body ul { list-style: none; margin: 0; padding: 6px; width: 270px; flex: none; overflow-y: auto; border-right: 1px solid var(--gh-3e3e42); }
+.runs-body li button { width: 100%; display: grid; grid-template-columns: 18px 1fr; gap: 2px 6px; text-align: left; padding: 8px 10px; background: none; border: 0; border-radius: 4px; color: inherit; cursor: pointer; font-size: 12px; }
+.runs-body li button b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runs-body li button small { grid-column: 2; opacity: 0.7; }
+.runs-body li button[aria-current="true"] { background: var(--gh-094771); color: var(--gh-ffffff); }
+.runs-body section { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-y: auto; }
+.runs-body pre { flex: 1; margin: 0; padding: 4px 14px 14px; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.runs-title { margin: 0; padding: 12px 14px 6px; font-weight: 600; }
+.runs-mark { font-weight: 700; }
+.runs-mark.ok { color: var(--gh-3fb950); }
+.runs-mark.failed { color: var(--gh-f85149); }
+.runs-mark.stopped { color: var(--gh-999999); }
+@media (max-width: 700px) { .runs-body { flex-direction: column; } .runs-body ul { width: auto; max-height: 40%; border-right: 0; border-bottom: 1px solid var(--gh-3e3e42); } }
+
+/* Test results (TestsPanel, and test runs in the history) */
+.runs-panel select { background: var(--gh-3c3c3c); color: inherit; border: 1px solid var(--gh-3e3e42); border-radius: 4px; padding: 5px 8px; }
+.tests-body { flex: 1; min-height: 0; overflow-y: auto; }
+.tests-body[aria-busy="true"] { opacity: 0.5; }
+.tests-body pre { margin: 0; padding: 4px 14px 14px; white-space: pre-wrap; word-break: break-word; }
+.tests-body .runs-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px; }
+.tests-body .runs-title small { font-weight: 400; opacity: 0.7; }
+.test-list { padding: 0 14px 14px; }
+.test-list h4 { margin: 12px 0 4px; font: 600 12px Consolas, monospace; }
+.test-list summary { display: flex; align-items: baseline; gap: 8px; padding: 5px 6px; border-radius: 4px; cursor: pointer; }
+.test-list summary:hover { background: var(--gh-2d2d30); }
+.test-list summary > span:nth-child(2) { flex: 1; overflow-wrap: anywhere; }
+.test-list small { opacity: 0.7; }
+.test-list summary button { background: none; border: 1px solid var(--gh-3e3e42); border-radius: 4px; color: inherit; font-size: 11px; padding: 2px 8px; cursor: pointer; }
+.test-list pre { margin: 2px 0 8px 24px; padding: 8px 10px; max-height: 260px; overflow: auto; background: var(--gh-1e1e1e); border-radius: 4px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.test-mark { font-weight: 700; }
+.test-mark.passed { color: var(--gh-3fb950); }
+.test-mark.failed { color: var(--gh-f85149); }
+.test-mark.skipped { color: var(--gh-999999); }
+
+/* Fix with AI (FixPanel) */
+.runs-panel .fix-explanation { padding-bottom: 6px; font-size: 14px; line-height: 1.5; }
+.runs-panel .fix-legend { padding: 6px 14px; font-size: 12px; opacity: 0.7; }
+.fix-files { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 14px; }
+.fix-files button { background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; padding: 6px 8px; cursor: pointer; font-size: 12px; }
+.fix-files button[aria-selected="true"] { border-color: currentColor; font-weight: 600; }
+.fix-diff { flex: 1; min-height: 0; }

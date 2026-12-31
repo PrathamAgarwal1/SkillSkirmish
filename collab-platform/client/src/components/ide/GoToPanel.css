@@ -1,0 +1,20 @@
+.goto-backdrop { position: fixed; inset: 0; z-index: 2600; background: rgba(0, 0, 0, 0.4); display: flex; justify-content: center; align-items: flex-start; padding: 10vh 16px 16px; }
+.goto-panel { width: 100%; max-width: 680px; max-height: 70vh; display: flex; flex-direction: column; background: var(--gh-252526); border: 1px solid var(--gh-3e3e42); border-radius: 8px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); overflow: hidden; color: var(--gh-cccccc); font-size: 13px; }
+.goto-tabs { display: flex; border-bottom: 1px solid var(--gh-3e3e42); }
+.goto-tabs button { flex: 1; padding: 9px; background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; font-size: 12px; cursor: pointer; }
+.goto-tabs button[aria-selected="true"] { border-color: var(--gh-007acc); color: var(--gh-ffffff); }
+.goto-tabs kbd { opacity: 0.6; font-size: 10px; margin-left: 6px; }
+.goto-query { display: flex; gap: 6px; padding: 10px 12px; }
+.goto-query input { flex: 1; min-width: 0; padding: 8px 10px; background: var(--gh-1e1e1e); border: 1px solid var(--gh-3e3e42); border-radius: 4px; color: var(--gh-ffffff); font: inherit; }
+.goto-query button { width: 38px; background: var(--gh-1e1e1e); border: 1px solid var(--gh-3e3e42); border-radius: 4px; color: inherit; cursor: pointer; }
+.goto-query button[aria-pressed="true"] { border-color: var(--gh-007acc); color: var(--gh-ffffff); }
+.goto-hint { margin: 0; padding: 0 14px 8px; font-size: 12px; opacity: 0.75; }
+.goto-results { list-style: none; margin: 0; padding: 0 0 8px; overflow-y: auto; }
+.goto-results li { padding: 5px 14px; display: flex; gap: 8px; align-items: baseline; white-space: nowrap; overflow: hidden; }
+.goto-results li[role="option"] { cursor: pointer; }
+.goto-results li[aria-selected="true"] { background: var(--gh-094771); color: var(--gh-ffffff); }
+.goto-file { font-weight: 600; margin-top: 6px; }
+.goto-file span, .goto-folder, .goto-line { opacity: 0.6; font-weight: 400; }
+.goto-line { min-width: 34px; text-align: right; font-size: 11px; }
+.goto-preview { overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.goto-preview mark { background: color-mix(in srgb, var(--gh-d29922) 45%, transparent); color: inherit; border-radius: 2px; }

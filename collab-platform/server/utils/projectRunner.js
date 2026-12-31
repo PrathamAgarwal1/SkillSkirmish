@@ -8,16 +8,26 @@ const Project = require('../models/Project');
 const sandbox = require('../sandbox');
 const { detectRunConfig, needsInstall, markInstalled, listFiles } = require('../sandbox/runConfig');
 const { browserPlan } = require('../sandbox/browserPlan');
+const { testPlans } = require('../sandbox/testPlan');
+const { fileCommand, packageCommand } = require('../sandbox/compiled');
 const { reconcileProject } = require('../sandbox/fileSync');
 const { getProjectDir, resolveProjectPath, sanitizeRelPath } = require('./access');
 const { decryptEnv } = require('./secrets');
+const { createQueue } = require('./queue');
+const runHistory = require('./runHistory');
+const { parseResults } = require('./testResults');
 
 const { driver } = sandbox;
 
-// processId -> { projectId, kind: 'run'|'install'|'file'|'cmd', handle, logs, startedAt, userId, target, port }
+// processId -> { projectId, kind: 'run'|'install'|'file'|'tests'|'cmd', handle, logs, startedAt, userId, target, port }
 const processes = new Map();
 // projectId -> { phase, target, previewUrl, startedAt, error }
 const runState = new Map();
+
+// Projects being started: `processes` only knows them once their command runs, after the installs
+const starting = new Set();
+// Starting a sandbox and installing packages is the heaviest thing this server does
+const startQueue = createQueue({ concurrency: sandbox.config.LIMITS.parallelStarts });
 
 const MAX_LOG_ENTRIES = 1000;
 const pushLog = (logs, entry) => {
@@ -40,6 +50,20 @@ const setState = (io, projectId, patch) => {
     emitter(io, id).event('project-status', next);
     return next;
 };
+
+// How a process ends when it is stopped from outside, which is what the Stop button does
+const STOPPED = [137, 143, null];
+
+/** Keeps how a run ended. */
+const recordRun = (io, info, code, run) => runHistory.record(io, {
+    projectId: info.projectId,
+    userId: info.userId,
+    outcome: code === 0 ? 'ok' : STOPPED.includes(code) ? 'stopped' : 'failed',
+    exitCode: Number.isFinite(code) ? code : null,
+    durationMs: Date.now() - info.startedAt,
+    output: info.logs.map(l => l.message).join(info.kind === 'run' ? '\n' : ''),
+    ...run
+}).catch(err => console.error('[runs]', err.message));
 
 /** Environment every sandbox process gets: the app port + the project's own env vars. Never server secrets. */
 const buildEnv = async (projectId, project) => {
@@ -96,7 +120,14 @@ const execToCompletion = (projectId, execId, cmd, { cwd = '', env, onLine }) => 
 });
 
 /** Starts the sandbox (if needed) and installs dependencies whose manifests changed. */
-const prepareWorkspace = async (projectId, io, { config, dir, env }) => {
+const prepareWorkspace = (projectId, io, setup) => startQueue.run(() => prepareNow(projectId, io, setup), {
+    onPosition: (n) => {
+        emitter(io, projectId).console(`⏳ The server is busy: you are number ${n} in line`, 'info');
+        setState(io, projectId, { phase: 'waiting' });
+    }
+});
+
+const prepareNow = async (projectId, io, { config, dir, env }) => {
     const out = emitter(io, projectId);
     await driver.ensureWorkspace(String(projectId), config.env, dir, (line) => out.console(line, 'info'));
     sandbox.touch(projectId);
@@ -131,8 +162,8 @@ const prepareWorkspace = async (projectId, io, { config, dir, env }) => {
     return true;
 };
 
-/** Resolves once the app answers HTTP (any status), or false after `timeoutMs`. */
-const waitForHttp = (getPort, timeoutMs = 180000) => new Promise((resolve) => {
+/** Resolves once the app answers HTTP (any status), or false after `timeoutMs` or when it has stopped. */
+const waitForHttp = (getPort, isAlive, timeoutMs = 180000) => new Promise((resolve) => {
     const started = Date.now();
     const attempt = () => {
         const port = getPort();
@@ -144,7 +175,7 @@ const waitForHttp = (getPort, timeoutMs = 180000) => new Promise((resolve) => {
         req.on('timeout', () => req.destroy());
         req.on('error', retry);
     };
-    const retry = () => (Date.now() - started > timeoutMs ? resolve(false) : setTimeout(attempt, 1500));
+    const retry = () => (!isAlive() || Date.now() - started > timeoutMs ? resolve(false) : setTimeout(attempt, 1500));
     attempt();
 });
 
@@ -156,8 +187,10 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
     if (processes.has(`run-${id}`)) {
         return { success: false, message: 'Project is already running. Stop it first.' };
     }
+    if (starting.has(id)) return { success: false, message: 'Project is already starting.' };
     const out = emitter(io, id);
 
+    starting.add(id);
     try {
         setState(io, id, { phase: 'preparing', target: null, previewUrl: null, error: null, startedAt: Date.now() });
         let { project, dir, config } = await loadRunConfig(id, io);
@@ -183,10 +216,12 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
 
         const previewUrl = target.preview ? sandbox.config.previewUrl(sandbox.issuePreviewToken(id)) : null;
         const cmd = withPort(target.cmd, id);
-        out.console(`🚀 ${target.label}: ${cmd}`, 'info');
+        out.console(`🚀 ${target.label}: ${target.display || cmd}`, 'info');
+        if (target.note) out.console(`⚠️ ${target.note}`, 'warning');
 
         const processId = `run-${id}`;
         const logs = [];
+        const info = { projectId: id, kind: 'run', logs, startedAt: Date.now(), userId, target: target.id };
         const handle = driver.exec({
             projectId: id,
             execId: 'run',
@@ -204,6 +239,7 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
                 }
             },
             onExit: (code) => {
+                recordRun(io, info, code, { kind: 'project', label: target.label, target: target.id });
                 processes.delete(processId);
                 sandbox.revokePreviewToken(id);
                 out.console(code === 0 || code === 137 ? '⏹ Process stopped' : `Process exited with code ${code}`, code === 0 || code === 137 ? 'info' : 'error');
@@ -212,12 +248,12 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
             }
         });
 
-        processes.set(processId, { projectId: id, kind: 'run', handle, logs, startedAt: Date.now(), userId, target: target.id });
+        processes.set(processId, Object.assign(info, { handle }));
         setState(io, id, { phase: 'starting', target: target.id, previewUrl });
 
         if (target.preview) {
             // Tell everyone once the app actually answers
-            waitForHttp(() => driver.getHostPort(id)).then((ready) => {
+            waitForHttp(() => driver.getHostPort(id), () => processes.has(processId)).then((ready) => {
                 if (!processes.has(processId)) return;
                 if (ready) {
                     out.console(`✅ Live at ${previewUrl}`, 'success');
@@ -245,6 +281,8 @@ const runProject = async (projectId, { targetId, userId, io } = {}) => {
         out.console(`❌ Failed to start project: ${err.message}`, 'error');
         setState(io, id, { phase: 'error', error: err.message });
         return { success: false, message: err.message };
+    } finally {
+        starting.delete(id);
     }
 };
 
@@ -266,12 +304,15 @@ const getConsoleOutput = (projectId) => {
 
 const isProjectRunning = (projectId) => processes.has(`run-${projectId}`);
 
+const getProjectPhase = (projectId) => runState.get(String(projectId))?.phase || 'stopped';
+
 const getProjectStatus = (projectId) => {
     const id = String(projectId);
     const state = runState.get(id) || {};
     return {
         running: isProjectRunning(id),
-        phase: isProjectRunning(id) ? (state.phase || 'running') : (state.phase === 'error' ? 'error' : 'stopped'),
+        // While it is starting there is no process yet, but someone who just opened the project should see it
+        phase: isProjectRunning(id) || starting.has(id) ? (state.phase || 'running') : (state.phase === 'error' ? 'error' : 'stopped'),
         target: state.target || null,
         previewUrl: isProjectRunning(id) ? sandbox.getPreviewUrl(id) : null,
         startedAt: state.startedAt || null,
@@ -288,6 +329,13 @@ const summarizeConfig = (config) => ({
     deploy: { kind: config.deploy.kind, reason: config.deploy.reason || null }
 });
 
+const BROWSER_ENV_LABELS = {
+    node: () => 'Node.js in your browser (WebContainer)',
+    python: () => 'Python in your browser (Pyodide)',
+    cpp: () => 'C/C++ in your browser (Clang)',
+    none: (config) => `${sandbox.config.ENVIRONMENTS[config.env].label.split(' (')[0]}: needs a server with Docker`
+};
+
 /** How this project will run & deploy (for the IDE toolbar and the deploy panel). */
 const getRunConfig = async (projectId, io) => {
     const { config, dir } = await loadRunConfig(projectId, io);
@@ -299,7 +347,7 @@ const getRunConfig = async (projectId, io) => {
         mode: 'browser',
         label: config.label,
         env: config.env,
-        envLabel: plan.runtime === 'python' ? 'Python in your browser (Pyodide)' : 'Node.js in your browser (WebContainer)',
+        envLabel: BROWSER_ENV_LABELS[plan.runtime](config),
         targets: plan.targets,
         deploy: plan.deploy,
         plan
@@ -309,13 +357,6 @@ const getRunConfig = async (projectId, io) => {
 /* ---------------------------------------------------------
    RUN A SINGLE FILE
 --------------------------------------------------------- */
-const FILE_RUNNERS = {
-    '.js': (f) => `node ${f}`, '.mjs': (f) => `node ${f}`, '.cjs': (f) => `node ${f}`,
-    '.ts': (f) => `npx --yes tsx ${f}`,
-    '.py': (f) => `python3 ${f}`,
-    '.sh': (f) => `sh ${f}`
-};
-
 const runFile = async (projectId, rawFilePath, userId, io) => {
     const id = String(projectId);
     const out = emitter(io, id);
@@ -324,45 +365,107 @@ const runFile = async (projectId, rawFilePath, userId, io) => {
         if (!filePath) return { success: false, message: 'Invalid file path' };
         resolveProjectPath(id, filePath);
 
-        const ext = path.extname(filePath).toLowerCase();
-        const runner = FILE_RUNNERS[ext];
-        if (!runner) {
-            return { success: false, message: `Can't run ${ext || 'this'} files directly — use ▶ Run Project for web apps.` };
-        }
-
         const { project, dir, config } = await loadRunConfig(id, io);
-        if (ext === '.js' && config.env !== 'node') {
-            return { success: false, message: 'This project uses a Python environment — JavaScript files cannot run here.' };
-        }
+        const { cmd, error } = fileCommand(filePath, config.env, sandbox.config.ENVIRONMENTS[config.env].label);
+        if (error) return { success: false, message: error };
         const env = await buildEnv(id, project);
         if (!(await prepareWorkspace(id, io, { config, dir, env }))) {
             return { success: false, message: 'Dependency install failed — see the console.' };
         }
 
         const processId = `file-${id}-${Date.now()}`;
-        const quoted = `'${filePath.replace(/'/g, `'\\''`)}'`;
         const logs = [];
+        const info = { projectId: id, kind: 'file', logs, startedAt: Date.now(), userId };
         const handle = driver.exec({
             projectId: id,
             execId: processId,
-            cmd: runner(quoted),
+            cmd,
             env,
             onData: (chunk, stream) => {
                 pushLog(logs, { message: chunk, type: stream === 'stderr' ? 'error' : 'info', timestamp: Date.now() });
                 out.terminal(processId, chunk, stream === 'stderr' ? 'error' : 'info');
             },
             onExit: (code) => {
+                recordRun(io, info, code, { kind: 'file', label: filePath, target: filePath });
                 processes.delete(processId);
                 out.terminal(processId, `\nProcess exited with code ${code}`, code === 0 ? 'success' : 'error');
                 out.event('file-process-ended', { processId, exitCode: code });
             }
         });
-        processes.set(processId, { projectId: id, kind: 'file', handle, logs, startedAt: Date.now(), userId });
+        processes.set(processId, Object.assign(info, { handle }));
         return { success: true, processId, message: `Running ${filePath}...` };
     } catch (err) {
         console.error('Run file error:', err);
         return { success: false, message: err.message };
     }
+};
+
+/* ---------------------------------------------------------
+   TESTS
+--------------------------------------------------------- */
+/** The project's test suites (sandbox/testPlan.js). */
+const getTestPlans = async (projectId, io) => {
+    const { config, dir } = await loadRunConfig(projectId, io);
+    return testPlans(config, dir, listFiles(dir));
+};
+
+const MAX_RESULTS = 8 * 1024 * 1024;
+
+/**
+ * Takes the results out of the sandbox. Done by a command inside it: if this server opened the file
+ * itself, a project could make it a link to one of the server's own files.
+ */
+const readResults = (projectId, plan) => new Promise((resolve) => {
+    let text = '';
+    driver.exec({
+        projectId,
+        execId: `results-${Date.now()}`,
+        cmd: `head -c ${MAX_RESULTS} ${plan.file}; rm -f ${plan.file}`,
+        cwd: plan.root,
+        onData: (chunk, stream) => { if (stream === 'stdout') text += chunk; },
+        onExit: () => resolve(text)
+    });
+});
+
+/** Runs a test suite in the terminal. How it went arrives as a recorded run (event run-recorded). */
+const runTests = async (projectId, planId, userId, io) => {
+    const id = String(projectId);
+    const out = emitter(io, id);
+    if ([...processes.values()].some(p => p.projectId === id && p.kind === 'tests')) return { success: false, message: 'The tests are already running.' };
+
+    const { project, dir, config } = await loadRunConfig(id, io);
+    const files = listFiles(dir);
+    const plans = testPlans(config, dir, files);
+    const plan = plans.find(p => p.id === planId) || plans[0];
+    if (!plan) return { success: false, message: 'This project has no tests yet.' };
+    const env = await buildEnv(id, project);
+    if (!(await prepareWorkspace(id, io, { config, dir, env }))) {
+        return { success: false, message: 'Dependency install failed — see the console.' };
+    }
+
+    const processId = `tests-${id}-${Date.now()}`;
+    const logs = [];
+    const info = { projectId: id, kind: 'tests', logs, startedAt: Date.now(), userId };
+    const handle = driver.exec({
+        projectId: id,
+        execId: processId,
+        cmd: plan.file ? `rm -f ${plan.file}; ${plan.cmd}` : plan.cmd,
+        cwd: plan.root,
+        env: { ...env, CI: 'true' },
+        onData: (chunk, stream) => {
+            sandbox.touch(id);
+            pushLog(logs, { message: chunk });
+            out.terminal(processId, chunk, stream === 'stderr' ? 'error' : 'info');
+        },
+        onExit: async (code) => {
+            const results = plan.file ? await readResults(id, plan) : logs.map(l => l.message).join('');
+            processes.delete(processId);
+            out.event('file-process-ended', { processId, exitCode: code });
+            recordRun(io, info, code, { kind: 'tests', label: plan.label, target: plan.id, tests: parseResults(plan.format, results, { files, root: plan.root }) });
+        }
+    });
+    processes.set(processId, Object.assign(info, { handle }));
+    return { success: true, processId, message: `Running ${plan.label}...` };
 };
 
 /* ---------------------------------------------------------
@@ -449,22 +552,27 @@ const stopProcess = async (processId) => {
     return { success: true, message: 'Process stopped' };
 };
 
-/** Installs one package inside the sandbox (npm or pip depending on the environment). */
+/** Installs one package inside the sandbox (npm, pip, go get or cargo add, depending on the environment). */
 const installPackage = async (projectId, packageName, io) => {
     const id = String(projectId);
     const { project, dir, config } = await loadRunConfig(id, io);
+    const compiled = packageCommand(config.env, packageName);
+    if (compiled?.error) return { success: false, message: compiled.error };
+    // In a project with both, the button installs into the front end; Python packages go into requirements.txt
+    const usesNpm = !compiled && ['node', 'fullstack'].includes(config.env);
+    const usesPip = !compiled && !usesNpm;
     await driver.ensureWorkspace(id, config.env, dir);
-    const cmd = config.env === 'node'
+    const cmd = compiled ? compiled.cmd : usesNpm
         ? `npm install --no-audit --no-fund --save '${packageName}'`
         : `pip install --user --no-warn-script-location '${packageName}'`;
     const out = emitter(io, id);
     out.console(`📦 ${cmd}`, 'info');
     const code = await execToCompletion(id, `pkg-${Date.now()}`, cmd, {
-        cwd: config.env === 'node' ? config.root : '',
+        cwd: usesPip ? '' : config.root,
         env: await buildEnv(id, project),
         onLine: (l) => out.console(l, 'info')
     });
-    if (config.env !== 'node' && code === 0) {
+    if (usesPip && code === 0) {
         // Remember it so deploys and teammates get it too
         const reqPath = path.join(dir, 'requirements.txt');
         const fs = require('fs');
@@ -514,16 +622,20 @@ module.exports = {
     setupProject,
     stopProject,
     runFile,
+    getTestPlans,
+    runTests,
     writeToProcess,
     stopProcess,
     getConsoleOutput,
     isProjectRunning,
     getProjectStatus,
+    getProjectPhase,
     getRunConfig,
     getProcessInfo,
     installPackage,
     syncFiles,
     stopAllForProject,
     executeCommand,
+    queueStats: startQueue.stats,
     buildEnv
 };

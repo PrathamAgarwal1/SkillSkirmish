@@ -1,0 +1,53 @@
+name: Server tests
+
+# Unit tests, plus a real run of each compiled language and of React with a Python API in its Docker sandbox.
+on:
+  pull_request:
+    paths: ['collab-platform/server/**', 'collab-platform/client/src/runtime/**', '.github/workflows/server-tests.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: collab-platform/server
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    env:
+      # Without this the tests use a small stand-in
+      TEST_REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # The tests don't use the native parts of mediasoup and leveldown, which are slow to install
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: npm test
+
+  sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [go, rust, cpp, java, fullstack]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # The sandbox code only uses Node's built-in modules, so there is nothing to install
+      - run: npm run sandbox:test -- ${{ matrix.env }}

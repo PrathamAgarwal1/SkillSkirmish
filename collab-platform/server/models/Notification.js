@@ -34,4 +34,9 @@ const NotificationSchema = new Schema({
     }
 });
 
+// The bell menu: one person's newest notifications
+NotificationSchema.index({ user: 1, date: -1 });
+// "Is there already an invite to this room?", and cleaning up after a deleted room
+NotificationSchema.index({ relatedId: 1, user: 1, type: 1 });
+
 module.exports = mongoose.model('Notification', NotificationSchema);

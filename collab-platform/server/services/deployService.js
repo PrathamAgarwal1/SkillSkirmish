@@ -13,6 +13,7 @@ const SiteFile = require('../models/SiteFile');
 const Project = require('../models/Project');
 const sandbox = require('../sandbox');
 const { detectRunConfig, IGNORED_DIRS } = require('../sandbox/runConfig');
+const { isBuildOutput, COMPILED_ENVS } = require('../sandbox/compiled');
 const { reconcileProject } = require('../sandbox/fileSync');
 const { getProjectDir, sanitizeRelPath } = require('../utils/access');
 const { decryptEnv } = require('../utils/secrets');
@@ -58,6 +59,7 @@ const serialize = (dep) => dep && {
     status: dep.status,
     activeVersion: dep.activeVersion,
     visibility: dep.visibility || 'public',
+    takenDown: dep.takenDown?.at ? { at: dep.takenDown.at, reason: dep.takenDown.reason } : null,
     gallery: {
         listed: !!dep.gallery?.listed,
         forkable: !!dep.gallery?.forkable,
@@ -78,6 +80,9 @@ const serialize = (dep) => dep && {
     }))
 };
 
+/** The answer to publishing something that an admin took down, or null. */
+const refusal = (dep) => (dep?.takenDown?.at ? { success: false, message: `This app was taken down: ${dep.takenDown.reason}` } : null);
+
 const getDeployment = async (projectId) => serialize(await Deployment.findOne({ project: projectId }));
 
 const getVersionLog = async (projectId, number) => {
@@ -93,7 +98,7 @@ const snapshot = (src, dest) => {
         recursive: true,
         filter: (from) => {
             const base = path.basename(from);
-            return !(IGNORED_DIRS.has(base) || base.startsWith('.ss-') || base === '.ss');
+            return !(IGNORED_DIRS.has(base) || base.startsWith('.ss-') || base === '.ss' || isBuildOutput(path.dirname(from), base));
         }
     });
 };
@@ -146,6 +151,7 @@ const deployProject = async (projectId, userId, io) => {
     if (!plan.kind) return { success: false, message: plan.reason || 'This project cannot be deployed yet.' };
 
     let dep = await Deployment.findOne({ project: id });
+    if (refusal(dep)) return refusal(dep);
     if (!dep) dep = await Deployment.create({ project: id, slug: await uniqueSlug(project.name) });
 
     const number = (dep.versions.reduce((m, v) => Math.max(m, v.number), 0)) + 1;
@@ -215,6 +221,8 @@ async function runBuild({ projectId, project, dep, number, runConfig, plan, proj
             });
             if (code !== 0) throw new Error(`Build failed (exit ${code})`);
             emitLog('✅ Build finished');
+            // The program is built: the downloaded packages and compiler caches aren't needed to run it
+            if (COMPILED_ENVS.has(runConfig.env)) fs.rm(path.join(appDir, '.cache'), { recursive: true, force: true }, () => {});
         }
 
         if (plan.kind === 'static') {
@@ -227,6 +235,9 @@ async function runBuild({ projectId, project, dep, number, runConfig, plan, proj
             fs.rm(path.join(appDir, 'node_modules'), { recursive: true, force: true }, () => {});
             await finish({ status: 'ready', sitePath }, 'live');
         } else {
+            // Builds take minutes: it may have been taken down in the meantime
+            const refused = refusal(await Deployment.findOne({ project: projectId }));
+            if (refused) throw new Error(refused.message);
             const start = substitutePort(plan.start);
             emitLog(`🚀 Starting: ${start}`);
             const name = appContainer(dep.slug, number);
@@ -307,6 +318,7 @@ const publishStatic = async (projectId, userId, { files, builder }, io) => {
     building.add(id);
     try {
         let dep = await Deployment.findOne({ project: id });
+        if (refusal(dep)) return refusal(dep);
         if (!dep) dep = await Deployment.create({ project: id, slug: await uniqueSlug(project.name) });
         const number = dep.versions.reduce((m, v) => Math.max(m, v.number), 0) + 1;
 
@@ -344,6 +356,7 @@ async function pruneDbVersions(dep) {
 const rollback = async (projectId, number, io) => {
     const dep = await Deployment.findOne({ project: projectId });
     if (!dep) return { success: false, message: 'Not deployed yet' };
+    if (refusal(dep)) return refusal(dep);
     const v = dep.versions.find(x => x.number === Number(number));
     const available = v && v.status === 'ready' && (v.storage === 'db'
         ? await SiteFile.exists({ slug: dep.slug, version: v.number })
@@ -387,6 +400,20 @@ const stopDeployment = async (projectId, io) => {
     return { success: true, deployment: serialize(dep) };
 };
 
+/** Stops the app's container, and nothing else: whether it is live stays as it is. */
+const halt = async (projectId) => {
+    const dep = await Deployment.findOne({ project: projectId });
+    const active = dep?.versions.find(x => x.number === dep.activeVersion);
+    if (active?.kind === 'server') await driver.stopApp(appContainer(dep.slug, active.number));
+};
+
+/** Starts it again. */
+const resume = async (projectId) => {
+    const dep = await Deployment.findOne({ project: projectId });
+    const result = await rollback(projectId, dep?.activeVersion);
+    if (!result.success) throw new Error(result.message);
+};
+
 /** Removes every version, container and file (project/room deletion). */
 const destroyDeployment = async (projectId) => {
     const dep = await Deployment.findOne({ project: projectId });
@@ -405,7 +432,7 @@ const destroyDeployment = async (projectId) => {
  */
 const resolveApp = async (slug) => {
     const dep = await Deployment.findOne({ slug }).lean();
-    if (!dep || dep.status !== 'live' || !dep.activeVersion) return null;
+    if (!dep || dep.status !== 'live' || !dep.activeVersion || dep.takenDown?.at) return null;
     const v = dep.versions.find(x => x.number === dep.activeVersion);
     if (!v) return null;
     if (v.storage === 'db') return { type: 'db', slug, version: v.number };
@@ -423,6 +450,8 @@ module.exports = {
     getVersionLog,
     rollback,
     stopDeployment,
+    halt,
+    resume,
     destroyDeployment,
     resolveApp,
     isBuilding: (projectId) => building.has(String(projectId))

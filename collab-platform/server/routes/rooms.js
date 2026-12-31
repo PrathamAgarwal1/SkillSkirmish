@@ -7,12 +7,12 @@ const User = require('../models/User');
 const Message = require('../models/Message');
 const Notification = require('../models/Notification');
 const Project = require('../models/Project');
-const File = require('../models/File');
 const { ROOM_WEIGHTS, computeRoomScore } = require('../utils/matchmaking');
 const { isValidId, idEquals, isRoomMember, getProjectDir } = require('../utils/access');
-const { stopAllForProject } = require('../utils/projectRunner');
-const { destroyDeployment } = require('../services/deployService');
+const { ask } = require('../utils/cluster');
+const { deleteProjectData } = require('../utils/projectData');
 const voice = require('../voice/voiceManager');
+const { emitToUser } = require('../realtime/users');
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -23,13 +23,6 @@ router.param('id', (req, res, next, id) => {
     if (!isValidId(id)) return res.status(404).json({ msg: 'Room not found' });
     next();
 });
-
-const emitToUser = (req, userId, event, payload) => {
-    const io = req.app.get('socketio');
-    const userSocketMap = req.app.get('userSocketMap');
-    const socketId = userSocketMap && userSocketMap[userId.toString()];
-    if (io && socketId) io.to(socketId).emit(event, payload);
-};
 
 const isFull = (room) => (room.members || []).length + 1 >= (room.capacity || 10);
 
@@ -68,7 +61,7 @@ const sendRoomInvite = async (req, res, roomId, targetUserId, message) => {
         relatedId: room._id
     }).save();
 
-    emitToUser(req, targetUserId, 'new-notification', newNotif);
+    emitToUser(req.app.get('socketio'), targetUserId, 'new-notification', newNotif);
     return res.json({ msg: 'Invitation sent' });
 };
 
@@ -173,7 +166,7 @@ router.get('/recommend', auth, async (req, res) => {
 
 // ─── Voice channels (Discord-style; live presence is in voice/voiceManager.js) ───
 
-const cleanChannelName = (name) => (typeof name === 'string' ? name.replace(/s+/g, ' ').trim().slice(0, 40) : '');
+const cleanChannelName = (name) => (typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 40) : '');
 const cleanLimit = (v) => Math.max(0, Math.min(99, parseInt(v, 10) || 0));
 
 // @route   GET api/rooms/:id/voice
@@ -183,7 +176,7 @@ router.get('/:id/voice', auth, async (req, res) => {
         const room = await Room.findById(req.params.id).select('owner members');
         if (!room) return res.status(404).json({ msg: 'Room not found' });
         if (!isRoomMember(room, req.user.id)) return res.status(403).json({ msg: 'Not a member of this room' });
-        res.json(await voice.roomState(req.params.id));
+        res.json(await ask(req.app.get('socketio'), 'voice:state', req.params.id));
     } catch (err) {
         console.error(err.message);
         res.status(500).json({ msg: 'Server Error' });
@@ -204,9 +197,7 @@ router.post('/:id/voice-channels', auth, async (req, res) => {
         if (fresh.voiceChannels.length >= voice.MAX_CHANNELS) return res.status(400).json({ msg: `A room can have up to ${voice.MAX_CHANNELS} voice channels` });
         fresh.voiceChannels.push({ _id: voice.newChannelId(), name, userLimit: cleanLimit(req.body.userLimit), createdBy: req.user.id });
         await fresh.save();
-        voice.invalidateRoom(req.params.id);
-        await voice.broadcastRoom(req.params.id);
-        res.status(201).json(await voice.roomState(req.params.id));
+        res.status(201).json(await ask(req.app.get('socketio'), 'voice:changed', req.params.id));
     } catch (err) {
         console.error(err.message);
         res.status(500).json({ msg: 'Server Error' });
@@ -230,9 +221,7 @@ router.patch('/:id/voice-channels/:channelId', auth, async (req, res) => {
         }
         if (req.body.userLimit !== undefined) channel.userLimit = cleanLimit(req.body.userLimit);
         await room.save();
-        voice.invalidateRoom(req.params.id);
-        await voice.broadcastRoom(req.params.id);
-        res.json(await voice.roomState(req.params.id));
+        res.json(await ask(req.app.get('socketio'), 'voice:changed', req.params.id));
     } catch (err) {
         console.error(err.message);
         res.status(500).json({ msg: 'Server Error' });
@@ -250,10 +239,7 @@ router.delete('/:id/voice-channels/:channelId', auth, async (req, res) => {
         if (room.voiceChannels.length <= 1) return res.status(400).json({ msg: 'A room needs at least one voice channel' });
         room.voiceChannels.pull(req.params.channelId);
         await room.save();
-        voice.closeChannel(req.params.channelId);
-        voice.invalidateRoom(req.params.id);
-        await voice.broadcastRoom(req.params.id);
-        res.json(await voice.roomState(req.params.id));
+        res.json(await ask(req.app.get('socketio'), 'voice:changed', req.params.id, req.params.channelId));
     } catch (err) {
         console.error(err.message);
         res.status(500).json({ msg: 'Server Error' });
@@ -444,7 +430,7 @@ router.post('/:id/request-join', auth, async (req, res) => {
             relatedId: room._id
         }).save();
 
-        emitToUser(req, room.owner, 'new-notification', newNotif);
+        emitToUser(req.app.get('socketio'), room.owner, 'new-notification', newNotif);
 
         res.json({ msg: 'Join request sent to owner' });
     } catch (err) {
@@ -486,7 +472,7 @@ router.post('/:id/approve-join', auth, async (req, res) => {
             message: `Your request to join ${room.name} was approved!`,
             relatedId: room._id
         }).save();
-        emitToUser(req, userId, 'new-notification', newNotif);
+        emitToUser(req.app.get('socketio'), userId, 'new-notification', newNotif);
 
         // Tell everyone in the room about the updated member list
         const updated = await Room.findById(req.params.id).populate('members', 'username');
@@ -523,24 +509,24 @@ router.delete('/:id', auth, async (req, res) => {
         if (!room) return res.status(404).json({ msg: 'Room not found' });
         if (!idEquals(room.owner, req.user.id)) return res.status(403).json({ msg: 'User not authorized' });
 
+        const io = req.app.get('socketio');
         const projects = await Project.find({ room: room._id }).select('_id');
         const projectIds = projects.map(p => p._id);
 
         for (const projectId of projectIds) {
-            await stopAllForProject(projectId);
-            await destroyDeployment(projectId);
+            await ask(io, 'project:stop', projectId);
+            await ask(io, 'deployment:destroy', projectId);
             fs.rm(getProjectDir(projectId), { recursive: true, force: true }, () => {});
         }
 
         await Promise.all([
-            File.deleteMany({ project: { $in: projectIds } }),
+            deleteProjectData(projectIds),
             Project.deleteMany({ room: room._id }),
             Message.deleteMany({ room: room._id }),
             Notification.deleteMany({ relatedId: room._id })
         ]);
         await room.deleteOne();
 
-        const io = req.app.get('socketio');
         if (io) io.to(req.params.id).emit('room-deleted', { roomId: req.params.id });
 
         res.json({ msg: 'Room removed' });

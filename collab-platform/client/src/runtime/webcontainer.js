@@ -163,6 +163,14 @@ const hasDir = async (wc, path) => {
     try { await wc.fs.readdir(path); return true; } catch { return false; }
 };
 
+/** Reads a file that a command wrote for us, and removes it. */
+export const takeFile = async (path) => {
+    const wc = await boot();
+    const text = await readText(wc, path);
+    await wc.fs.rm(path, { force: true });
+    return text || '';
+};
+
 /** Runs `npm install` in each package folder whose manifest changed since the last install. */
 export const installDependencies = async (steps, { env, onLine } = {}) => {
     const wc = await boot();
@@ -217,6 +225,7 @@ export const syncToServer = async (projectId) => {
     await walk(wc, '', paths, SKIP_DIRS);
     const changed = [];
     for (const path of paths) {
+        if (path.split('/').pop().startsWith('.ss-')) continue; // our own, like the results of tests
         const bytes = await wc.fs.readFile(path);
         if (bytes.length > MAX_SYNC_BYTES || !isProbablyText(bytes)) continue;
         const content = new TextDecoder().decode(bytes);

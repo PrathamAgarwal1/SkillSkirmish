@@ -11,6 +11,7 @@
 // Code and CSS scores are re-checked at the end by the other player's browser (a mismatch makes the
 // battle a no-contest). Round modes are judged entirely on the server.
 const crypto = require('crypto');
+const { emitToUser } = require('../realtime/users');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const Battle = require('../models/Battle');
@@ -732,7 +733,7 @@ function register(socket, { safe, ack }) {
                 message: `⚔️ ${me.username} challenged you to a ${label} battle${kind === 'quiz' ? ` (${match.skill})` : match.difficulty ? ` (${match.difficulty})` : ''}`,
                 link: `/battle/join/${match.code}`
             }).save();
-            for (const s of io.sockets.sockets.values()) if (String(s.userId) === String(inviteUserId)) s.emit('new-notification', n);
+            emitToUser(io, inviteUserId, 'new-notification', n);
         }
     }));
 

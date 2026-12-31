@@ -1,9 +1,13 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import Editor from '@monaco-editor/react';
+import React, { useState, useEffect, useRef } from 'react';
+import Editor from '../../editor';
 import { useEditorTheme } from '../../utils/theme';
 import * as Y from 'yjs';
 import { MonacoBinding } from 'y-monaco';
 import { socket } from '../../socket';
+import { createUpdateBatcher } from '../../collab/updateBatcher.js';
+import FileHistoryPanel from './FileHistoryPanel';
+import useEditorBreakpoints from './useEditorBreakpoints';
+import { languageOf } from '../../utils/languages';
 import { registerAIAutocomplete } from '../AI/CodeSuggestionOverlay';
 
 // Cursor color palette for remote collaborators
@@ -18,7 +22,9 @@ const CodeEditorWindow = ({
     onContentChange,
     onSaveFile,
     projectId = null,
-    user = null
+    user = null,
+    dbg,           // from useDebugger
+    reveal = null // { line, column }: jump there
 }) => {
     const editorTheme = useEditorTheme();
     const [content, setContent] = useState(fileContent);
@@ -26,9 +32,11 @@ const CodeEditorWindow = ({
     const [isConnected, setIsConnected] = useState(socket.connected);
     const [isEditorMounted, setIsEditorMounted] = useState(false);
     const [collaborators, setCollaborators] = useState([]); // others editing this same file
+    const [showHistory, setShowHistory] = useState(false);
     const editorRef = useRef(null);
     const monacoRef = useRef(null);
-    const cleanupRef = useRef(null);
+    const cleanupRef = useRef(null);   // ends live editing of this file
+    const aiCleanupRef = useRef(null); // apart from it: live editing starts and ends while the file is open
 
     // Yjs refs
     const ydocRef = useRef(null);
@@ -36,7 +44,6 @@ const CodeEditorWindow = ({
     const isCollabActiveRef = useRef(false);
     const prevFileIdRef = useRef(null);
     const remoteCursorsRef = useRef(new Map()); // socketId -> decorationIds
-    const decorationsRef = useRef([]); // Monaco decoration collection
     const presenceRef = useRef(new Map()); // socketId -> { userId, username, activeFileId } (from the server)
     const cursorStateRef = useRef(new Map()); // socketId -> { cursor, timer } (name-tag fade-out)
     const currentFileIdRef = useRef(null);
@@ -52,13 +59,7 @@ const CodeEditorWindow = ({
     }, [fileContent]);
 
     // Cleanup autocomplete on unmount
-    useEffect(() => {
-        return () => {
-            if (cleanupRef.current) {
-                cleanupRef.current();
-            }
-        };
-    }, []);
+    useEffect(() => () => aiCleanupRef.current?.(), []);
 
     // Setup socket connection listener for reactive collab initialization
     useEffect(() => {
@@ -73,6 +74,23 @@ const CodeEditorWindow = ({
             socket.off('disconnect', onDisconnect);
         };
     }, []);
+
+    // Jump to a search result or an error. The file's text may arrive after the editor (or be replaced
+    // once live editing starts), so keep trying for a moment.
+    useEffect(() => {
+        const editor = editorRef.current;
+        if (!reveal || !editor || !isEditorMounted) return undefined;
+        const jump = () => {
+            if ((editor.getModel()?.getLineCount() || 0) < reveal.line) return;
+            editor.setPosition({ lineNumber: reveal.line, column: reveal.column || 1 });
+            editor.revealLineInCenter(reveal.line);
+        };
+        jump();
+        editor.focus();
+        const waiting = editor.onDidChangeModelContent((e) => { if (e.isFlush) setTimeout(jump); });
+        const stop = setTimeout(() => waiting.dispose(), 3000);
+        return () => { clearTimeout(stop); waiting.dispose(); };
+    }, [reveal, isEditorMounted]);
 
     // --- WHO'S HERE: presence for this project (names for cursors, avatars, removing stale cursors) ---
     useEffect(() => {
@@ -160,14 +178,11 @@ const CodeEditorWindow = ({
                 socket.on('collab:sync-update', handleRemoteUpdate);
 
                 // Send local updates to server
+                const outgoing = createUpdateBatcher(update => socket.emit('collab:sync-update', { projectId, fileId, update }));
                 const handleLocalUpdate = (update, origin) => {
                     // Don't send updates that originated from remote sync
                     if (origin === 'remote' || origin === socket) return;
-                    socket.emit('collab:sync-update', {
-                        projectId,
-                        fileId,
-                        update: Array.from(update)
-                    });
+                    outgoing.add(update);
                 };
                 ydoc.on('update', handleLocalUpdate);
 
@@ -230,6 +245,7 @@ const CodeEditorWindow = ({
 
                 // Store cleanup references
                 cleanupRef.current = () => {
+                    outgoing.flush();
                     socket.off('collab:sync-update', handleRemoteUpdate);
                     socket.off('collab:cursor-update', handleRemoteCursor);
                     socket.off('collab:cursor-request', handleCursorRequest);
@@ -256,6 +272,8 @@ const CodeEditorWindow = ({
 
         return () => {
             // Close the file collaboration on unmount or file change
+            // First: it sends the last edits, which the server only accepts while the file is open
+            cleanupCollab();
             // Use captured fileId (not ref) since ref resets on remount
             if (isConnected) {
                 socket.emit('collab:close-file', {
@@ -263,7 +281,6 @@ const CodeEditorWindow = ({
                     fileId
                 });
             }
-            cleanupCollab();
         };
     }, [currentFile?._id, projectId, isConnected, isEditorMounted]);
 
@@ -390,40 +407,27 @@ const CodeEditorWindow = ({
         setIsDirty(false);
     };
 
-    const getLanguageFromFilename = (filename) => {
-        if (!filename) return 'plaintext';
-        const ext = filename.split('.').pop().toLowerCase();
-        const languageMap = {
-            'js': 'javascript',
-            'jsx': 'javascript',
-            'ts': 'typescript',
-            'tsx': 'typescript',
-            'py': 'python',
-            'java': 'java',
-            'cpp': 'cpp',
-            'c': 'c',
-            'cs': 'csharp',
-            'rb': 'ruby',
-            'go': 'go',
-            'rs': 'rust',
-            'php': 'php',
-            'html': 'html',
-            'css': 'css',
-            'scss': 'scss',
-            'less': 'less',
-            'json': 'json',
-            'xml': 'xml',
-            'sql': 'sql',
-            'sh': 'shell',
-            'bash': 'shell',
-            'md': 'markdown',
-            'yml': 'yaml',
-            'yaml': 'yaml'
-        };
-        return languageMap[ext] || 'plaintext';
+    /** Puts an earlier version back as one edit: everyone in the file sees it, and Ctrl+Z undoes it. */
+    const restoreVersion = (text) => {
+        const editor = editorRef.current;
+        editor.pushUndoStop();
+        editor.executeEdits('history', [{ range: editor.getModel().getFullModelRange(), text }]);
+        editor.pushUndoStop();
+        handleSave();
     };
 
-    const currentLanguage = getLanguageFromFilename(currentFile?.name);
+    const currentLanguage = languageOf(currentFile?.name);
+
+    const canDebug = currentLanguage === 'python';
+    const { asking, closeAsking } = useEditorBreakpoints({
+        editor: isEditorMounted ? editorRef.current : null, monaco: monacoRef.current, path: currentFile?.path, enabled: canDebug, dbg
+    });
+    const saveCondition = (e) => {
+        e.preventDefault();
+        dbg.setCondition(currentFile.path, asking, new FormData(e.target).get('condition').trim());
+        closeAsking();
+        editorRef.current?.focus();
+    };
 
     const handleEditorMount = (editor, monaco) => {
         editorRef.current = editor;
@@ -484,7 +488,7 @@ const CodeEditorWindow = ({
             label: '💬 Ask AI about this Code',
             contextMenuGroupId: '9_ai',
             contextMenuOrder: 3,
-            run: (ed) => {
+            run: () => {
                 if (window.__aiSidebar) {
                     window.__aiSidebar.open();
                 }
@@ -493,13 +497,7 @@ const CodeEditorWindow = ({
 
         // --- Register AI Autocomplete Provider ---
         try {
-            const aiCleanup = registerAIAutocomplete(editor, monaco, () => currentLanguage);
-            // Store a separate ref for AI cleanup (don't overwrite collab cleanup)
-            const prevCleanup = cleanupRef.current;
-            cleanupRef.current = () => {
-                if (aiCleanup) aiCleanup();
-                if (prevCleanup) prevCleanup();
-            };
+            aiCleanupRef.current = registerAIAutocomplete(editor, monaco, () => currentLanguage);
         } catch (err) {
             console.warn('AI autocomplete registration failed:', err);
         }
@@ -554,6 +552,9 @@ const CodeEditorWindow = ({
                             🤖
                         </button>
                     )}
+                    {currentFile && (
+                        <button className="window-btn" onClick={() => setShowHistory(true)} title="Earlier versions of this file">🕘</button>
+                    )}
                     <button
                         className="window-btn"
                         onClick={handleSave}
@@ -565,6 +566,16 @@ const CodeEditorWindow = ({
                 </div>
             </div>
             <div className="window-content" style={{ padding: 0, flexDirection: 'column' }}>
+                {asking && (
+                    <form className="dbg-condition" key={asking} onSubmit={saveCondition} onKeyDown={(e) => e.key === 'Escape' && closeAsking()}>
+                        <label>
+                            Stop at line {asking} only when
+                            <input name="condition" autoFocus spellCheck={false} placeholder="i == 42 (empty: always)" defaultValue={dbg.breakpoints[currentFile?.path]?.find(p => p.line === asking)?.condition} />
+                        </label>
+                        <button className="btn-primary-ide">Save</button>
+                        <button type="button" className="btn-secondary-ide" onClick={closeAsking}>Cancel</button>
+                    </form>
+                )}
                 {currentFile ? (
                     <Editor
                         height="100%"
@@ -610,6 +621,15 @@ const CodeEditorWindow = ({
                     </div>
                 )}
             </div>
+            {showHistory && (
+                <FileHistoryPanel
+                    file={currentFile}
+                    language={currentLanguage}
+                    getCurrent={() => editorRef.current?.getValue() ?? content}
+                    onRestore={restoreVersion}
+                    onClose={() => setShowHistory(false)}
+                />
+            )}
         </div>
     );
 };

@@ -2,12 +2,14 @@ import React, { useCallback, useContext, useEffect, useRef, useState } from 'rea
 import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import AuthContext from '../context/AuthContext';
+import ReportModal from '../components/moderation/ReportModal';
 import './Gallery.css';
 
 const TYPE_ICONS = {
     'React App': '⚛️', 'MERN Stack': '🍃', 'Next.js': '▲', 'Node.js API': '🟢', 'Express + EJS': '🚂',
     'Vanilla Web': '🌐', 'Python API (FastAPI)': '⚡', 'Python Script': '🐍',
-    'Machine Learning (Jupyter)': '🧠', 'Android (Expo)': '📱'
+    'Machine Learning (Jupyter)': '🧠', 'Android (Expo)': '📱',
+    'Go API': '🐹', 'Rust Program': '🦀', 'C++ Program': '⚙️', 'Java Program': '☕'
 };
 const SORTS = [['popular', '🔥 Popular'], ['new', '🆕 New'], ['liked', '❤ Most liked']];
 
@@ -108,6 +110,7 @@ const GalleryPage = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [forking, setForking] = useState(null);
+    const [reporting, setReporting] = useState(null);
 
     // Search as you type, a moment after typing stops
     useEffect(() => {
@@ -216,6 +219,7 @@ const GalleryPage = () => {
                                 {app.forkable && (
                                     <button className="gl-btn" onClick={() => (isAuthenticated ? setForking(app) : navigate('/login'))} title="Copy the source code into one of your rooms">⑂ Fork</button>
                                 )}
+                                <button className="gl-btn" onClick={() => (isAuthenticated ? setReporting(app) : navigate('/login'))} title="Report this app" aria-label={`Report ${app.name}`}>⚑</button>
                             </div>
                         </div>
                     </article>
@@ -226,6 +230,7 @@ const GalleryPage = () => {
             {loading && <p className="gl-muted gl-center">Loading apps… (the first load can take a minute if the server was asleep)</p>}
             {hasMore && !loading && <div className="gl-center"><button className="gl-btn" onClick={() => load(page + 1)}>Load more</button></div>}
 
+            {reporting && <ReportModal app={reporting} onClose={() => setReporting(null)} />}
             {forking && <ForkModal app={forking} onClose={() => setForking(null)} />}
         </div>
     );
